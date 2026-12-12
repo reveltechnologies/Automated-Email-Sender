@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .blocklist import FILE_NAME as BLOCKLIST_NAME
+from .blocklist import DoNotEmail
 from .campaign import build_messages, build_test_message, plan_campaign, sample_recipient
 from .config import ConfigError, Settings, load_settings
 from .recipients import Recipient, RecipientError, is_valid_email
@@ -86,7 +88,8 @@ def run(args: argparse.Namespace) -> int:
     settings = load_settings(args.env_file, require_smtp=bool(args.send or args.test_to))
     template = load_template(args.template, args.html)
     log = SendLog(args.log)
-    plan = plan_campaign(args.recipients, set(args.tag), args.campaign or args.template.stem, log, args.limit)
+    plan = plan_campaign(args.recipients, set(args.tag), args.campaign or args.template.stem, log, args.limit,
+                         blocklist=DoNotEmail(args.log.with_name(BLOCKLIST_NAME)))
     for reason in plan.skipped:
         print(f"skipped {reason}")
 

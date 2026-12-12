@@ -142,6 +142,30 @@ class RecipientTable:
         _write_atomic(self.path, buffer.getvalue().encode("utf-8-sig"), backup=True)
         return self.load()
 
+    def forget(self, email: str) -> bool:
+        """Delete a person from the list and from its backup copy. Other rows stay as they are."""
+        found = False
+        for path in (self.path, self.path.with_name(self.path.name + ".bak")):
+            if path.is_file():
+                found = _delete_rows(path, email.strip().lower()) or found
+        return found
+
+
+def _delete_rows(path: Path, email: str) -> bool:
+    data = path.read_bytes()
+    bom = data.startswith(b"\xef\xbb\xbf")
+    text = data.decode("utf-8-sig")
+    dialect = sniff_dialect(text[:4096])
+    rows = list(csv.reader(io.StringIO(text, newline=""), dialect))
+    keep = rows[:1] + [row for row in rows[1:] if email not in (cell.strip().lower() for cell in row)]
+    if len(keep) == len(rows):
+        return False
+    buffer = io.StringIO()
+    csv.writer(buffer, delimiter=dialect.delimiter,
+               lineterminator="\r\n" if "\r\n" in text else "\n").writerows(keep)
+    _write_atomic(path, buffer.getvalue().encode("utf-8-sig" if bom else "utf-8"), backup=False)
+    return True
+
 
 class TemplateStore:
     """Templates are ``<name>.txt`` (subject + text) with an optional ``<name>.html``."""

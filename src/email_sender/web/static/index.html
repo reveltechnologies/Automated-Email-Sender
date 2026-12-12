@@ -31,13 +31,35 @@
     <div class="panel-head">
       <div>
         <h1>Recipients</h1>
-        <p class="sub" id="r-counts">Loading…</p>
+        <p class="sub">The people who can get your emails.</p>
       </div>
       <div class="actions">
         <span class="dirty" id="r-dirty" hidden>Unsaved changes</span>
         <button class="btn" type="button" id="r-reload">Reload</button>
         <button class="btn primary" type="button" id="r-save" disabled>Save list</button>
       </div>
+    </div>
+    <div id="g-wrap" hidden>
+      <div class="list-head">
+        <h2>Team's shared list</h2>
+        <span class="muted small" id="g-counts"></span>
+        <span class="spacer"></span>
+        <button class="btn small" type="button" id="g-pull">Refresh</button>
+      </div>
+      <div class="error-box" id="g-error" hidden></div>
+      <div class="card flush table-wrap shared">
+        <table class="grid static" id="g-table">
+          <thead><tr><th>Email</th><th>Name</th><th>Signed up</th><th><span class="sr">Actions</span></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="empty" id="g-empty" hidden></div>
+      </div>
+      <p class="hint list-hint">Loaded from GitHub when you open this page and again before every send. To add or correct
+        someone, change the file on GitHub. In <b>Compose &amp; send</b> these people are the group <i>newsletter</i>.</p>
+    </div>
+    <div class="list-head">
+      <h2>Your own list</h2>
+      <span class="muted small" id="r-counts">Loading…</span>
     </div>
     <div class="toolbar">
       <input class="search" type="search" id="r-search" placeholder="Search name, email or tag" aria-label="Search recipients">
@@ -47,6 +69,7 @@
         <option value="not">Not receiving emails</option>
       </select>
       <span class="spacer"></span>
+      <button class="btn danger" type="button" id="r-unsub" title="Stop emailing someone and delete their details">Unsubscribe…</button>
       <button class="btn" type="button" id="r-import" title="Add many people at once, for example from a Google Form">Import…</button>
       <button class="btn" type="button" id="r-add">+ Add person</button>
     </div>
@@ -58,8 +81,8 @@
       </table>
       <div class="empty" id="r-empty" hidden></div>
     </div>
-    <p class="hint">Saved to <code id="r-path"></code>. When someone asks to stop getting emails, set their status to
-      <b>unsubscribed</b> instead of removing them, so they can't be added back by accident. Tags are words like
+    <p class="hint">Saved to <code id="r-path"></code>. When someone asks to stop getting emails, use
+      <b>Unsubscribe…</b>. It deletes their details and makes sure they can't be added back by accident. Tags are words like
       <i>tester</i> or <i>beta</i>, separated by spaces, that let you email one group.</p>
   </section>
 

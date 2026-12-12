@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import csv
 import html
+import os
+import secrets
 import smtplib
 import ssl
 import time
@@ -112,6 +114,30 @@ class SendLog:
                 writer.writerow(LOG_FIELDS)
             timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             writer.writerow([timestamp, campaign, email, result, detail])
+
+    def forget(self, email: str) -> bool:
+        """Replace a person's address with a random label, so the totals stay right but they can't be identified."""
+        email = email.strip().lower()
+        if not self.path.is_file():
+            return False
+        with self.path.open(newline="", encoding="utf-8") as fh:
+            rows = list(csv.reader(fh))
+        label = f"deleted-{secrets.token_hex(6)}"
+        column = LOG_FIELDS.index("email")
+        found = False
+        for row in rows[1:]:
+            if len(row) > column and row[column].strip().lower() == email:
+                row[column:] = [label, *row[column + 1:column + 2], ""]  # the detail text can contain the address
+                found = True
+        if found:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            try:
+                with tmp.open("w", newline="", encoding="utf-8") as fh:
+                    csv.writer(fh).writerows(rows)
+                os.replace(tmp, self.path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        return found
 
 
 def open_smtp(settings: Settings, timeout: float = 30.0) -> smtplib.SMTP:

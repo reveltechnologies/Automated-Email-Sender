@@ -266,6 +266,16 @@ details.list li .muted { margin-left: 6px; }
 .dialog input { width: 100%; margin-bottom: 14px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* ---------- shared list ---------- */
+.list-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 10px; }
+.list-head h2 { margin: 0; }
+.table-wrap.shared { max-height: 340px; min-height: 0; margin-bottom: 0; }
+.table-wrap.shared td { padding: 6px 10px; }
+.table-wrap.shared td:last-child { text-align: right; white-space: nowrap; }
+.table-wrap.shared td .btn + .btn { margin-left: 6px; }
+.table-wrap.shared tr.inactive td:first-child { color: var(--muted); text-decoration: line-through; }
+.list-hint { margin: 8px 2px 24px; }
+
 /* ---------- import ---------- */
 .dialog.wide { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
 .imp-intro { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; }

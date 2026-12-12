@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from email.message import EmailMessage
 from pathlib import Path
 
+from .blocklist import DoNotEmail
 from .config import Settings
-from .recipients import Recipient, load_recipients
+from .recipients import LoadResult, Recipient, load_recipients
 from .sender import SendLog, build_message
 from .templates import EmailTemplate, render
 
@@ -22,8 +23,25 @@ class Plan:
 
 
 def plan_campaign(recipients_path: Path, tags: set[str] | None, campaign: str, log: SendLog,
-                  limit: int | None = None) -> Plan:
-    loaded = load_recipients(recipients_path, tags or None)
+                  limit: int | None = None, *, shared: list[Recipient] | None = None,
+                  blocklist: DoNotEmail | None = None) -> Plan:
+    """Combine the local list with the ``shared`` people (if any) and leave out everyone who opted out.
+
+    Someone on both lists gets one email. A blocked status in the local list
+    and the do-not-email list both apply to shared people too.
+    """
+    if shared is not None and not recipients_path.is_file():
+        loaded = LoadResult()  # only using the shared list
+    else:
+        loaded = load_recipients(recipients_path, tags or None)
+    if shared:
+        wanted = {t.lower() for t in tags} if tags else None
+        known = {r.email for r in loaded.recipients} | loaded.blocked
+        loaded.recipients += [r for r in shared if r.email not in known and (wanted is None or r.tags & wanted)]
+    if blocklist is not None:
+        removed = blocklist.matching(r.email for r in loaded.recipients)
+        loaded.skipped += [f"{r.email} is on the do-not-email list" for r in loaded.recipients if r.email in removed]
+        loaded.recipients = [r for r in loaded.recipients if r.email not in removed]
     already = log.sent_to(campaign)
     pending = [r for r in loaded.recipients if r.email not in already]
     if limit is not None:

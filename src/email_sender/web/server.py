@@ -17,18 +17,22 @@ import sys
 import threading
 import traceback
 import webbrowser
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .. import __version__
+from ..blocklist import FILE_NAME as BLOCKLIST_NAME
+from ..blocklist import DoNotEmail
 from ..campaign import Plan, build_messages, build_test_message, plan_campaign, sample_recipient
-from ..config import ConfigError, load_settings
+from ..config import ConfigError, SharedSettings, load_settings, load_shared_settings
 from ..importer import (MAX_SOURCE_LENGTH, ImportFileError, Mapping, apply_import, decode_upload, guess_mapping,
-                        parse_tags, plan_import, read_table)
-from ..recipients import RecipientError, is_valid_email
+                        parse_tags, plan_import, read_table, split_address)
+from ..recipients import Recipient, RecipientError, is_valid_email
 from ..sender import SendLog, build_message, open_smtp, send_all, send_test
+from ..shared_list import SHARED_TAG, SharedList, SharedListError, SharedPeople
 from ..templates import TemplateError, compose_template_text, parse_template, render
 from .store import RecipientTable, StoreError, TemplateStore
 
@@ -89,6 +93,11 @@ class Job:
             else:
                 self.failed.append({"email": recipient.email, "detail": detail})
 
+    def forget(self, email: str) -> None:
+        with self.lock:
+            self.lines = [line for line in self.lines if email not in line.lower()]
+            self.failed = [f for f in self.failed if f["email"] != email]
+
     def finish(self, state: str, message: str) -> None:
         with self.lock:
             self.state, self.message = state, message
@@ -105,7 +114,11 @@ class App:
         self.delay = delay
         self.token = secrets.token_urlsafe(32)
         self.job = Job()
-        self.job_start_lock = threading.Lock()
+        self.job_start_lock = threading.Lock()  # held while starting a send or deleting a person
+        self.blocklist = DoNotEmail(log_path.with_name(BLOCKLIST_NAME))
+        # The shared list is only kept in memory: (where it came from, the people, when).
+        self.shared: tuple[SharedSettings, SharedPeople, str] | None = None
+        self.shared_error = ""
         self.connect = open_smtp  # tests swap this for a fake server
 
     # ---- input helpers -------------------------------------------------
@@ -132,9 +145,106 @@ class App:
         return campaign
 
     def _plan(self, body: dict, template_name: str) -> Plan:
-        if not self.recipients_path.is_file():
+        shared = self._shared_recipients()
+        if shared is None and not self.recipients_path.is_file():
             raise StoreError("The recipient list doesn't exist yet. Add people on the Recipients tab.")
-        return plan_campaign(self.recipients_path, self._tags(body), self._campaign(body, template_name), self.log)
+        return plan_campaign(self.recipients_path, self._tags(body), self._campaign(body, template_name), self.log,
+                             shared=shared, blocklist=self.blocklist)
+
+    # ---- shared list ---------------------------------------------------
+    def _set_shared(self, settings: SharedSettings, people: SharedPeople) -> None:
+        self.shared = (settings, people, datetime.now().astimezone().isoformat(timespec="seconds"))
+        self.shared_error = ""
+
+    def _pull_shared(self) -> None:
+        """Get the newest shared list, if one is set up. Raises if that fails, so nothing is sent from an old list."""
+        settings = load_shared_settings(self.env_file)
+        if settings is None:
+            return
+        try:
+            self._set_shared(settings, SharedList(settings).pull())
+        except SharedListError as exc:
+            self.shared_error = str(exc)
+            raise
+
+    def _shared_people(self) -> SharedPeople | None:
+        """The last pulled list. None if no shared list is set up."""
+        settings = load_shared_settings(self.env_file)
+        if settings is None:
+            return None
+        if self.shared is None or self.shared[0] != settings:
+            raise SharedListError(self.shared_error or "The shared subscriber list is still loading.")
+        return self.shared[1]
+
+    def _shared_recipients(self) -> list[Recipient] | None:
+        found = self._shared_people()
+        return None if found is None else [p.to_recipient() for p in found.people]
+
+    def shared_view(self) -> dict:
+        view = {"enabled": True, "error": "", "people": [], "skipped": [], "pulled_at": None}
+        try:
+            found = self._shared_people()
+        except (ConfigError, SharedListError) as exc:
+            return {**view, "error": str(exc)}
+        if found is None:
+            return {**view, "enabled": False}
+        blocked = self.blocklist.matching(p.email for p in found.people)
+        people = [{"email": p.email, "name": p.name, "signed_up": p.signed_up, "blocked": p.email in blocked}
+                  for p in found.people]
+        return {**view, "error": self.shared_error, "people": people, "skipped": found.skipped,
+                "pulled_at": self.shared[2] if self.shared else None}
+
+    def pull_shared(self) -> dict:
+        try:
+            self._pull_shared()
+        except (ConfigError, SharedListError):
+            pass  # the view carries the error, next to the last list that did load
+        return self.shared_view()
+
+    def unsubscribe(self, body: dict) -> dict:
+        """Stop emailing someone and delete their details everywhere this tool keeps them.
+
+        They are blocked first, so even if a later step fails they get no more emails.
+        Running it again finishes whatever didn't work the first time.
+        """
+        email = split_address(" ".join(self._text(body, "email").split()))[1]
+        if not email:
+            raise StoreError("Enter the email address of the person who wants to unsubscribe.")
+        done: list[str] = []
+        problems: list[str] = []
+        with self.job_start_lock:
+            if self.job.state == "running":
+                raise StoreError("A send is in progress. Stop it or wait until it's finished, then try again.", status=409)
+            try:
+                self.blocklist.add(email)
+            except OSError as exc:
+                raise StoreError(f"Nothing was changed: the do-not-email list couldn't be saved ({exc}).") from None
+            done.append("They won't get any more emails from this tool.")
+
+            try:
+                settings = load_shared_settings(self.env_file)
+                if settings is not None:
+                    found, people = SharedList(settings).remove(email)
+                    self._set_shared(settings, people)
+                    done.append("Deleted from the shared list on GitHub." if found else "They weren't on the shared list.")
+            except (ConfigError, SharedListError) as exc:
+                problems.append(f"Not deleted from the shared list: {exc}")
+
+            for label, forget in (("your own list", self.table.forget), ("the sending history", self.log.forget)):
+                try:
+                    if forget(email):
+                        done.append(f"Deleted from {label}.")
+                except (StoreError, OSError, ValueError) as exc:
+                    problems.append(f"Not deleted from {label}: {exc}")
+            self.job.forget(email)
+        return {"complete": not problems, "done": done, "problems": problems, "shared": self.shared_view()}
+
+    def allow_again(self, body: dict) -> dict:
+        """Undo the block, for someone who signed up again themselves."""
+        email = split_address(" ".join(self._text(body, "email").split()))[1]
+        if not email:
+            raise StoreError("Enter a valid email address.")
+        return {"found": self.blocklist.remove(email), "shared": self.shared_view()}
 
     # ---- endpoints -----------------------------------------------------
     def status(self) -> dict:
@@ -149,7 +259,12 @@ class App:
             load_settings(self.env_file, require_smtp=True)
         except ConfigError as exc:
             smtp_error = str(exc)
+        try:
+            shared_enabled = load_shared_settings(self.env_file) is not None
+        except ConfigError:
+            shared_enabled = True  # the shared list section shows what's wrong
         return {
+            "shared_enabled": shared_enabled,
             "version": __version__, "sender": sender, "config_error": config_error,
             "smtp_ready": smtp_error is None, "smtp_error": smtp_error,
             "paths": {"recipients": str(self.recipients_path.resolve()),
@@ -165,6 +280,8 @@ class App:
             for sep in "|,;":
                 row[index] = row[index].replace(sep, " ")
             found.update(row[index].lower().split())
+        if self.shared_view()["people"]:
+            found.add(SHARED_TAG)
         return {"tags": sorted(found)}
 
     def preview(self, body: dict) -> dict:
@@ -179,7 +296,7 @@ class App:
         plan, list_error = None, None
         try:
             plan = self._plan(body, name)
-        except (StoreError, RecipientError) as exc:
+        except (StoreError, RecipientError, SharedListError) as exc:
             list_error = str(exc)
 
         wanted = self._text(body, "preview_email").strip().lower()
@@ -188,12 +305,14 @@ class App:
             or sample_recipient(plan, "someone@example.com")
         msg = build_message(settings, recipient, render(template, recipient))
         html_part = msg.get_body(("html",))
+        shared = {r.email for r in (self._shared_recipients() or [])} if plan else set()
         return {
             "campaign": plan.campaign if plan else self._campaign(body, name),
             "list_error": list_error,
             "summary": {"eligible": len(plan.eligible) if plan else 0,
                         "already_sent": plan.already_sent if plan else 0,
-                        "to_send": len(plan.pending) if plan else 0},
+                        "to_send": len(plan.pending) if plan else 0,
+                        "from_shared": sum(r.email in shared for r in plan.pending) if plan else 0},
             "skipped": plan.skipped if plan else [],
             "pending": [{"email": r.email, "name": r.name} for r in (plan.pending if plan else [])],
             "message": {
@@ -212,9 +331,12 @@ class App:
         settings = load_settings(self.env_file, require_smtp=True)
         try:
             plan = self._plan(body, name)
-        except (StoreError, RecipientError):
-            plan = None
+            shared = {r.email for r in self._shared_recipients() or []}
+        except (StoreError, RecipientError, SharedListError):
+            plan, shared = None, set()
         sample = sample_recipient(plan, to)
+        if sample.email in shared and sample.email != to.lower():
+            sample = Recipient(to)  # never put a real subscriber's details in a test email
         send_test(settings, build_test_message(settings, template, sample, to), connect=self.connect)
         return {"message": f"Test sent to {to} (written as if for {sample.email}). Check your inbox and spam folder."}
 
@@ -226,6 +348,7 @@ class App:
                 raise StoreError("A send is already running.", status=409)
             template = self.templates.load(name)
             settings = load_settings(self.env_file, require_smtp=True)
+            self._pull_shared()  # always send from the newest list, or not at all
             plan = self._plan(body, name)
             if not plan.pending:
                 raise StoreError("Everyone in this group has already received this campaign.")
@@ -294,7 +417,8 @@ class App:
             raise StoreError(f"“Where they signed up” is too long (max {MAX_SOURCE_LENGTH} characters).")
 
         current = self.table.load()
-        plan = plan_import(table, mapping, current["columns"], current["rows"], tags=tags)
+        plan = plan_import(table, mapping, current["columns"], current["rows"], tags=tags,
+                           blocklist=self.blocklist)
         return table, mapping, tags, source, current, plan
 
     def import_preview(self, body: dict) -> dict:
@@ -431,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
             self._error(exc.status, str(exc), exc.details)
         except (ConfigError, RecipientError, TemplateError, ImportFileError) as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
+        except SharedListError as exc:
+            self._error(HTTPStatus.BAD_GATEWAY, str(exc))
         except smtplib.SMTPAuthenticationError:
             self._error(HTTPStatus.BAD_GATEWAY, AUTH_HINT)
         except (smtplib.SMTPException, OSError) as exc:
@@ -455,6 +581,9 @@ class Handler(BaseHTTPRequestHandler):
             ("PUT", "/api/recipients"): lambda: app.table.save(body.get("columns"), body.get("rows"),
                                                                body.get("version")),
             ("GET", "/api/tags"): app.tags,
+            ("POST", "/api/shared/pull"): app.pull_shared,
+            ("POST", "/api/unsubscribe"): lambda: app.unsubscribe(body),
+            ("POST", "/api/unsubscribe/undo"): lambda: app.allow_again(body),
             ("POST", "/api/import/preview"): lambda: app.import_preview(body),
             ("POST", "/api/import/apply"): lambda: app.import_apply(body),
             ("GET", "/api/templates"): lambda: {"templates": app.templates.list()},

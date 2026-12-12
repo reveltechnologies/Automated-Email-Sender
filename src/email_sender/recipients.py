@@ -40,6 +40,7 @@ class Recipient:
 class LoadResult:
     recipients: list[Recipient] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    blocked: set[str] = field(default_factory=set)  # unsubscribed, bounced... whatever the tag filter
 
 
 def is_valid_email(value: str) -> bool:
@@ -52,12 +53,20 @@ def _clean(value: str | None) -> str:
     return " ".join((value or "").split())
 
 
-def sniff_dialect(sample: str) -> type[csv.Dialect] | csv.Dialect:
-    # Excel saves CSV with ';' in many European locales.
-    try:
-        return csv.Sniffer().sniff(sample, delimiters=",;\t")
-    except csv.Error:
-        return csv.excel
+def sniff_dialect(sample: str) -> type[csv.Dialect]:
+    """Find the delimiter from the first line. Excel saves CSV with ';' in many European locales.
+
+    csv.Sniffer isn't used because it guesses wrong for some files with quoted values.
+    """
+    first = next((line for line in sample.lstrip("\ufeff").splitlines() if line.strip()), "")
+    unquoted = re.sub(r'"[^"]*"', "", first)
+    found = max(",;\t", key=unquoted.count)  # "," wins a tie, also when there is no delimiter at all
+
+    class Detected(csv.excel):
+        delimiter = found
+        skipinitialspace = True
+
+    return Detected
 
 
 def load_recipients(path: Path, tags: set[str] | None = None) -> LoadResult:
@@ -95,6 +104,7 @@ def load_recipients(path: Path, tags: set[str] | None = None) -> LoadResult:
             rows.append((row_no, email, col(row, "name"), col(row, "status").lower(), row_tags))
 
     blocked = {email for _, email, _, status, _ in rows if status not in SENDABLE_STATUSES}
+    result.blocked = blocked
     wanted = {t.lower() for t in tags} if tags else None
     seen: set[str] = set()
 

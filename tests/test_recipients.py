@@ -24,6 +24,11 @@ class LoadRecipientsTests(unittest.TestCase):
         self.assertEqual(r.name, "Ana Rossi")
         self.assertEqual(r.tags, {"tester", "beta"})
 
+    def test_semicolon_file_with_quotes(self):
+        result = load_recipients(self.write('email;name;note\nana@example.com;"Rossi, Ana";"x;y"\nbo@example.com;Bo;\n'))
+        self.assertEqual([(r.email, r.name) for r in result.recipients],
+                         [("ana@example.com", "Rossi, Ana"), ("bo@example.com", "Bo")])
+
     def test_only_email_column_required(self):
         result = load_recipients(self.write("email\nbo@example.com\n"))
         self.assertEqual([r.email for r in result.recipients], ["bo@example.com"])

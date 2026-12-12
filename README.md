@@ -27,7 +27,7 @@ email-sender ui
 
 Your browser opens the page. Keep the terminal window open while you use it, and press Ctrl+C there (or close the window) to stop.
 
-- **Recipients:** add people, edit names and tags, and mark people as unsubscribed. Then click **Save list**, which saves to `data/recipients.csv`.
+- **Recipients:** add people, edit names and tags, then click **Save list**, which saves to `data/recipients.csv`. **Unsubscribe…** stops all emails to someone and deletes their details. If the team's shared list is set up, it's loaded from GitHub here too.
 - **Compose & send:** pick or write a template, choose a group (for example *tester*), and check the live preview. Then click **Send test to me**, and finally **Send to N people**. Progress shows on the page, and you can stop partway.
 - **History:** see each campaign and how many people received it.
 

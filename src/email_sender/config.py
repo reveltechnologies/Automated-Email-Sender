@@ -8,6 +8,7 @@ can be injected by a password manager or CI without being written to disk.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,9 +24,13 @@ KEYS = (
     "SMTP_SECURITY",
     "SMTP_USERNAME",
     "SMTP_PASSWORD",
+    "SUBSCRIBERS_REPO",
+    "SUBSCRIBERS_FILE",
+    "SUBSCRIBERS_BRANCH",
 )
 SECURITY_MODES = ("starttls", "ssl")
 DEFAULT_PORTS = {"starttls": 587, "ssl": 465}
+DEFAULT_SUBSCRIBERS_FILE = "Automated-Email-Sender/email-newsletter-subscribers.json"
 
 
 class ConfigError(Exception):
@@ -49,6 +54,15 @@ class Settings:
         return self.sender_name or self.sender_email
 
 
+@dataclass(frozen=True)
+class SharedSettings:
+    """Where the team's shared subscriber list is kept (a JSON file in a private git repository)."""
+
+    repo: str
+    file: str
+    branch: str
+
+
 def parse_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     for lineno, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
@@ -67,12 +81,37 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def load_settings(env_file: Path | None = Path(".env"), *, require_smtp: bool = True) -> Settings:
-    """Load settings. With ``require_smtp=False`` (previews) no login details are needed."""
+def _read_values(env_file: Path | None) -> dict[str, str]:
     values: dict[str, str] = {}
     if env_file is not None and env_file.is_file():
         values.update(parse_env_file(env_file))
     values.update({key: os.environ[key] for key in KEYS if key in os.environ})
+    return values
+
+
+def load_shared_settings(env_file: Path | None = Path(".env")) -> SharedSettings | None:
+    """The shared list's location, or None if SUBSCRIBERS_REPO isn't set."""
+    values = _read_values(env_file)
+    repo = values.get("SUBSCRIBERS_REPO", "").strip()
+    if not repo:
+        return None
+    if not repo.startswith(("https://", "ssh://", "git@", "file://")) or any(c.isspace() for c in repo):
+        raise ConfigError("SUBSCRIBERS_REPO must be a repository address such as https://github.com/your-org/your-repo.git")
+    if repo.startswith("https://") and "@" in repo:
+        raise ConfigError("SUBSCRIBERS_REPO must not contain a username, password or token. "
+                          "The git sign-in on this computer is used instead.")
+    file = values.get("SUBSCRIBERS_FILE", "").strip() or DEFAULT_SUBSCRIBERS_FILE
+    if file.startswith(("/", "-", ":")) or "\\" in file or ".." in file.split("/"):
+        raise ConfigError("SUBSCRIBERS_FILE must be a path inside the repository, such as folder/subscribers.json")
+    branch = values.get("SUBSCRIBERS_BRANCH", "").strip() or "main"
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._/-]*", branch):
+        raise ConfigError("SUBSCRIBERS_BRANCH isn't a valid branch name")
+    return SharedSettings(repo, file, branch)
+
+
+def load_settings(env_file: Path | None = Path(".env"), *, require_smtp: bool = True) -> Settings:
+    """Load settings. With ``require_smtp=False`` (previews) no login details are needed."""
+    values = _read_values(env_file)
 
     def get(key: str) -> str:
         return values.get(key, "").strip()

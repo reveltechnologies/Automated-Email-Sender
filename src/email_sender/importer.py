@@ -26,6 +26,7 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import date
 
+from .blocklist import DoNotEmail
 from .recipients import SENDABLE_STATUSES, is_valid_email, sniff_dialect
 
 MAX_FILE_BYTES = 3 * 1024 * 1024
@@ -302,7 +303,7 @@ def _entries(table: SourceTable, mapping: Mapping | None, plan: ImportPlan):
 
 
 def plan_import(table: SourceTable, mapping: Mapping | None, columns: list[str], rows: list[list[str]],
-                *, tags: list[str], today: date | None = None) -> ImportPlan:
+                *, tags: list[str], today: date | None = None, blocklist: DoNotEmail | None = None) -> ImportPlan:
     """Work out what importing ``table`` into the list (``columns``/``rows``) would change."""
     ec, nc, sc, tc = (columns.index(c) for c in ("email", "name", "status", "tags"))
     existing: dict[str, int] = {}
@@ -319,7 +320,11 @@ def plan_import(table: SourceTable, mapping: Mapping | None, columns: list[str],
     stamp = (today or date.today()).isoformat()
     plan = ImportPlan()
     seen: set[str] = set()
-    for number, email, name, signed_up in _entries(table, mapping, plan):
+    entries = list(_entries(table, mapping, plan))
+    if blocklist is not None:
+        for email in blocklist.matching(email for _, email, _, _ in entries):
+            blocked.setdefault(email, "asked to be deleted")
+    for number, email, name, signed_up in entries:
         if email in seen:
             plan.skipped.append({"row": number, "reason": f"{email} is in the file more than once (the first is used)"})
             continue

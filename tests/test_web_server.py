@@ -10,8 +10,10 @@ from pathlib import Path
 from unittest import mock
 
 from email_sender.config import KEYS
+from email_sender.shared_list import SharedListError
 from email_sender.web.server import App, make_server
 
+from .fake_remote import LIST_FILE, PEOPLE as SHARED_PEOPLE, FakeRemoteTestCase, as_file
 from .helpers import FakeSMTP
 
 ENV = (
@@ -179,7 +181,7 @@ class ApiTests(ServerTestCase):
             "html": "<p>$name</p>", "tags": ["tester"], "preview_email": "bo@example.com",
         })
         self.assertEqual(status, 200)
-        self.assertEqual(body["summary"], {"eligible": 2, "already_sent": 0, "to_send": 2})
+        self.assertEqual(body["summary"], {"eligible": 2, "already_sent": 0, "to_send": 2, "from_shared": 0})
         self.assertEqual([p["email"] for p in body["pending"]], ["ana@example.com", "bo@example.com"])
         self.assertTrue(any("di@example.com" in s for s in body["skipped"]))
         msg = body["message"]
@@ -321,6 +323,114 @@ class ImportTests(ServerTestCase):
         status, result, _ = self.request("POST", "/api/import/apply", {"text": "ana@example.com", "version": preview["version"]})
         self.assertEqual(status, 200, result)
         self.assertEqual(result["list"]["rows"][0][:3], ["ana@example.com", "", "subscribed"])
+
+
+class SharedListTests(FakeRemoteTestCase, ServerTestCase):
+    """The whole flow against a throwaway repository. Shared: ana, bo, yi. Local: ana, bo, cy, di (unsubscribed)."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.root / ".env"
+        self.env.write_text(ENV + f"SUBSCRIBERS_REPO={self.settings.repo}\nSUBSCRIBERS_FILE={LIST_FILE}\n", encoding="utf-8")
+
+    def post(self, path, **body):
+        status, result, _ = self.request("POST", path, body)
+        return status, result
+
+    def send(self, expected, tags=()):
+        return self.post("/api/send", template="welcome", campaign="c", tags=list(tags), expected=expected)
+
+    def preview(self):
+        return self.post("/api/preview", template="welcome", subject="S", text="Hi $name", campaign="c")[1]
+
+    def sent_to(self):
+        return [m["To"] for m in self.smtp.sent]
+
+    def test_pull_and_preview(self):
+        self.assertIn("still loading", self.preview()["list_error"])
+        status, view = self.post("/api/shared/pull")
+        self.assertEqual((status, view["error"], len(view["people"])), (200, "", 3))
+        self.assertEqual(view["people"][2], {"email": "yi@example.com", "name": "Yiğit Öz", "signed_up": "2026-12-06", "blocked": False})
+        self.assertEqual(self.preview()["summary"], {"eligible": 4, "already_sent": 0, "to_send": 4, "from_shared": 3})
+        self.assertIn("newsletter", self.request("GET", "/api/tags")[1]["tags"])
+
+    def test_sending_uses_the_newest_shared_list(self):
+        self.post("/api/shared/pull")
+        self.teammate_writes(as_file(SHARED_PEOPLE[:2]))  # yi was deleted by a teammate after the preview
+        status, body = self.send(4)
+        self.assertEqual(status, 409, body)
+        self.assertEqual(self.smtp.sent, [])
+        self.assertEqual(self.send(3)[0], 200)
+        self.assertEqual(self.wait_for_job()["sent"], 3)
+        self.assertNotIn("yi@example.com", " ".join(self.sent_to()))
+
+    def test_nothing_is_sent_when_the_shared_list_cannot_be_loaded(self):
+        self.post("/api/shared/pull")
+        self.teammate_writes(b"not json")
+        status, body = self.send(4)
+        self.assertEqual(status, 502, body)
+        self.assertEqual(self.smtp.sent, [])
+        view = self.post("/api/shared/pull")[1]
+        self.assertIn("isn't valid JSON", view["error"])
+        self.assertEqual(len(view["people"]), 3)  # the last list that did load is still shown
+
+    def test_test_email_never_contains_a_subscribers_details(self):
+        self.post("/api/shared/pull")
+        self.assertEqual(self.post("/api/test", template="welcome", to="me@example.com", tags=["newsletter"])[0], 200)
+        self.assertNotIn("Ana", self.smtp.sent[0].as_string())
+
+    def test_unsubscribe_deletes_everywhere_and_keeps_them_out(self):
+        self.post("/api/shared/pull")
+        self.send(4)
+        self.wait_for_job()
+        listing = self.request("GET", "/api/recipients")[1]
+        self.request("PUT", "/api/recipients", {k: listing[k] for k in ("columns", "rows", "version")})  # makes a .bak
+        status, body = self.post("/api/unsubscribe", email="Ana Rossi <Ana@Example.com>")
+        self.assertEqual((status, body["complete"], body["problems"]), (200, True, []), body)
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE[1:]))
+        for path in [*(self.root / "data").iterdir(), *(self.root / "state").iterdir()]:
+            self.assertNotIn("ana@example.com", path.read_text(encoding="utf-8-sig").lower(), path.name)
+        self.assertNotIn("ana@example.com", json.dumps(self.request("GET", "/api/job")[1]))
+        self.assertEqual(self.request("GET", "/api/history")[1]["campaigns"][0]["sent"], 4)
+
+        # A teammate adds them back by mistake, and they're in an import: still no email.
+        self.teammate_writes(as_file(SHARED_PEOPLE))
+        self.assertTrue(self.post("/api/shared/pull")[1]["people"][0]["blocked"])
+        self.assertEqual(self.preview()["summary"]["to_send"], 0)
+        self.assertEqual(self.post("/api/import/preview", text="ana@example.com")[1]["add"], [])
+        # They signed up again themselves.
+        self.assertTrue(self.post("/api/unsubscribe/undo", email="ana@example.com")[1]["found"])
+        self.assertEqual(self.preview()["summary"]["to_send"], 1)
+
+    def test_unsubscribe_still_blocks_when_github_fails_and_can_be_finished_later(self):
+        self.post("/api/shared/pull")
+        good = self.env.read_text(encoding="utf-8")
+        with mock.patch("email_sender.web.server.SharedList.remove", side_effect=SharedListError("offline")):
+            status, body = self.post("/api/unsubscribe", email="yi@example.com")
+        self.assertEqual((status, body["complete"]), (200, False))
+        self.assertIn("offline", body["problems"][0])
+        self.assertEqual(self.preview()["summary"]["to_send"], 3)
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE))
+        self.assertTrue(self.post("/api/unsubscribe", email="yi@example.com")[1]["complete"])
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE[:2]))
+        self.assertEqual(self.env.read_text(encoding="utf-8"), good)
+
+    def test_unsubscribe_is_refused_while_sending_and_for_bad_addresses(self):
+        before = self.commit_count()
+        self.app.job.state = "running"
+        self.assertEqual(self.post("/api/unsubscribe", email="ana@example.com")[0], 409)
+        self.app.job.state = "idle"
+        self.assertEqual(self.post("/api/unsubscribe", email="nope")[0], 400)
+        self.assertEqual(self.request("POST", "/api/unsubscribe", {"email": "ana@example.com"}, token=False)[0], 401)
+        self.assertEqual(self.commit_count(), before)
+
+    def test_works_without_a_shared_list(self):
+        self.env.write_text(ENV, encoding="utf-8")
+        self.assertFalse(self.post("/api/shared/pull")[1]["enabled"])
+        self.assertFalse(self.request("GET", "/api/status")[1]["shared_enabled"])
+        self.assertTrue(self.post("/api/unsubscribe", email="bo@example.com")[1]["complete"])
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE))
+        self.assertEqual(self.preview()["summary"]["to_send"], 2)
 
 
 class CliEntryTests(unittest.TestCase):

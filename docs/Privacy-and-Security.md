@@ -8,7 +8,7 @@ This tool handles people's personal data (names and email addresses) and an emai
 | --- | --- | --- |
 | `.env` | SMTP password | `.gitignore` |
 | `data/*.csv` (except the example) | Subscriber names and addresses | `.gitignore` |
-| `state/` | Delivery log containing addresses | `.gitignore` |
+| `state/` | Delivery log containing addresses, and the do-not-email list | `.gitignore` |
 
 If one of these is ever committed or pushed, **change the SMTP password straight away** and remove the file from git history. Deleting the file in a new commit is not enough.
 
@@ -36,10 +36,29 @@ Use only made-up `@example.com` addresses in tests, examples, issues and pull re
 Only email people who **signed up** to test or to receive updates. Laws such as GDPR (EU/UK) and CAN-SPAM (US) require consent and a working way to opt out:
 
 - Every email includes an unsubscribe footer and a `List-Unsubscribe` header pointing to `UNSUBSCRIBE_EMAIL`. Someone must read that inbox.
-- When someone unsubscribes, set their `status` to `unsubscribed` before the next mailing.
+- When someone unsubscribes, use **Unsubscribe…** on the web page before the next mailing. It deletes their details, as described below.
 - Keep a note of when and how each person signed up. **Import…** on the web page does this for you: it fills the `signed_up` and `source` columns. If your form asks for consent, pick that question in the import window so people who didn't agree are skipped.
 - Importing never re-subscribes anyone whose status is `unsubscribed`, `bounced` or anything else that blocks them.
 - The import file stays on your computer. The page reads it and passes it to the local server only.
+
+## What "unsubscribe and delete" removes, and what it doesn't
+
+**Removed:** their entry in the current shared list, their row in your own list and its `.bak` copy, and their address in the sending history.
+
+**Kept on purpose:** a keyed fingerprint of their address in `state/do_not_email.json`, so they can't be added back by accident. The address can't be read from it, but someone who has the file can test whether a given address is in it. The file is only on this computer, so a teammate who sends from another computer has their own. Don't delete it. If it's damaged, the tool refuses to send.
+
+**Not removed. Delete these yourself if someone asks for full erasure:**
+
+- **Old versions in the shared repository's git history.** Removing them means rewriting the history and asking GitHub Support to clear its copies. Copies on teammates' computers keep them too.
+- Emails to and from them in the mailbox you send from.
+- Form responses, and exported files you imported from.
+- Older versions kept by a backup or sync service such as OneDrive, if the project folder is in one.
+
+## The shared list's repository
+
+- The tool downloads only the subscriber file, never the contents of other files in that repository, and deletes the download straight away. The list itself is only kept in memory.
+- The only change it ever pushes is removing one person from that file. It checks this before pushing, and never force-pushes.
+- Repository access is all or nothing: everyone who can read the subscriber list can read everything else in that repository. Keep the list in a repository of its own, without passwords or signing keys. Do this before running the tool anywhere other than your own computer.
 
 ## Reporting a vulnerability
 

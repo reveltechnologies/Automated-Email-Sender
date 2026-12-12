@@ -347,7 +347,7 @@
       const who = rec.rows[index][col("email")] || `Row ${index + 1}`;
       const ok = await ask({
         title: "Remove from the list?",
-        message: `${who} will be removed when you save.\n\nIf they asked to stop getting emails, set their status to “unsubscribed” instead. Then they can't be added back by accident.`,
+        message: `${who} will be removed when you save.\n\nIf they asked to stop getting emails, use “Unsubscribe…” instead. It also deletes them everywhere else, and they can't be added back by accident.`,
         confirm: "Remove", danger: true,
       });
       if (!ok) return;
@@ -392,14 +392,112 @@
     $("imp-error").hidden = !message;
   }
 
-  async function openImport() {
-    if (rec.dirty) {
-      const ok = await ask({ title: "Save the list first?",
-        message: "The list has unsaved changes. They need to be saved before importing.", confirm: "Save and continue" });
-      if (!ok) return;
-      await saveRecipients();
-      if (rec.dirty) return; // saving failed; the error is shown on the tab
+  // Importing and unsubscribing change the saved file, so unsaved edits have to be saved first.
+  async function listIsSaved() {
+    if (!rec.dirty) return true;
+    const ok = await ask({ title: "Save the list first?",
+      message: "Your list has unsaved changes. They need to be saved before you continue.", confirm: "Save and continue" });
+    if (!ok) return false;
+    await saveRecipients();
+    return !rec.dirty; // if saving failed, the error is shown on the tab
+  }
+
+  // ---------------------------------------------------------------- shared list & unsubscribing
+  let shared = { enabled: false, error: "", people: [], skipped: [], pulled_at: null };
+
+  function renderShared() {
+    $("g-wrap").hidden = !shared.enabled;
+    if (!shared.enabled) return;
+    const query = $("r-search").value.trim().toLowerCase();
+    const people = shared.people.filter((p) => !query || `${p.email} ${p.name}`.toLowerCase().includes(query));
+    const button = (action, label, cls = "") => el("button", { type: "button", class: `btn small ${cls}`, "data-action": action, text: label });
+    $("g-table").tBodies[0].replaceChildren(...people.map((p) => el("tr", { "data-email": p.email, class: p.blocked ? "inactive" : null },
+      el("td", { text: p.email }),
+      el("td", { text: p.name }),
+      el("td", { text: p.signed_up }),
+      el("td", {}, ...(p.blocked
+        ? [el("span", { class: "muted small", text: "Unsubscribed, gets no emails " }), button("undo", "Allow again"), button("unsubscribe", "Delete", "danger")]
+        : [button("unsubscribe", "Unsubscribe", "danger")])),
+    )));
+    $("g-empty").hidden = people.length > 0;
+    $("g-empty").textContent = shared.people.length ? "Nobody matches this search." : shared.error ? "The list couldn't be loaded." : "Nobody on the shared list.";
+    const when = shared.pulled_at ? ` · loaded ${new Date(shared.pulled_at).toLocaleTimeString()}` : "";
+    const skipped = shared.skipped.length ? ` · ${plural(shared.skipped.length, "entry", "entries")} skipped (no valid address, or listed twice)` : "";
+    $("g-counts").textContent = `${plural(shared.people.length, "person", "people")}${when}${skipped}`;
+    $("g-error").hidden = !shared.error;
+    $("g-error").textContent = shared.error ? `${shared.error} Nothing can be sent until the shared list loads.` : "";
+  }
+
+  async function pullShared() {
+    if (!status?.shared_enabled) { shared = { ...shared, enabled: false }; renderShared(); return; }
+    $("g-wrap").hidden = false;
+    $("g-counts").textContent = "Getting the newest list from GitHub…";
+    setBusy($("g-pull"), true, "Loading…");
+    try {
+      shared = await api("POST", "/api/shared/pull", {});
+    } catch (err) {
+      shared = { ...shared, enabled: true, error: err.message };
+    } finally {
+      setBusy($("g-pull"), false);
     }
+    renderShared();
+    loadTags().catch(() => {});
+    schedulePreview(0);
+  }
+
+  async function unsubscribe(email) {
+    if (!(await listIsSaved())) return;
+    const who = email || await ask({ title: "Who wants to unsubscribe?",
+      message: "Paste the email address from their message.", input: { placeholder: "someone@example.com" }, confirm: "Next" });
+    if (!who) return;
+    const places = shared.enabled ? "the team's shared list on GitHub, your own list and the sending history" : "your list and the sending history";
+    const ok = await ask({ title: "Unsubscribe and delete?", confirm: "Unsubscribe and delete", danger: true,
+      message: `${who} gets no more emails, and their details are deleted from ${places}.\n\nThe deletion can't be undone here.` });
+    if (!ok) return;
+    setBusy($("r-unsub"), true, "Deleting…");
+    for (const b of $("g-table").querySelectorAll("button")) b.disabled = true;
+    try {
+      const d = await api("POST", "/api/unsubscribe", { email: who });
+      shared = d.shared;
+      await loadRecipients();
+      if (d.complete) toast(d.done.join(" "));
+      else await ask({ title: "They won't be emailed, but not everything is deleted yet",
+        message: [...d.problems, ...d.done, "Use Unsubscribe again for the same address to finish."].join("\n\n") });
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setBusy($("r-unsub"), false);
+      renderShared();
+      loadTags().catch(() => {});
+      schedulePreview(0);
+    }
+  }
+
+  async function allowAgain(email) {
+    const ok = await ask({ title: "Allow emails again?", confirm: "Allow again",
+      message: `Only do this if ${email} signed up again themselves after unsubscribing.` });
+    if (!ok) return;
+    const d = await api("POST", "/api/unsubscribe/undo", { email });
+    shared = d.shared;
+    renderShared();
+    schedulePreview(0);
+    toast(`${email} can get emails again.`);
+  }
+
+  function wireShared() {
+    $("g-pull").addEventListener("click", pullShared);
+    $("r-unsub").addEventListener("click", () => unsubscribe(""));
+    $("r-search").addEventListener("input", renderShared);
+    $("g-table").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (!button) return;
+      const email = button.closest("tr").dataset.email;
+      (button.dataset.action === "undo" ? allowAgain(email) : unsubscribe(email)).catch((err) => toast(err.message, "error"));
+    });
+  }
+
+  async function openImport() {
+    if (!(await listIsSaved())) return;
     imp.file = null;
     resetImportSource();
     $("imp-file").value = "";
@@ -466,7 +564,7 @@
       u.tags.length ? `+ ${u.tags.join(" ")}` : "", u.name ? `name: ${u.name}` : ""].filter(Boolean).join(" · "))),
       `${plural(d.update.length, "person", "people")} already on the list will be updated`);
     fillList($("imp-l-blocked"), d.blocked.map((b) => li(b.email, b.status)),
-      `${plural(d.blocked.length, "person", "people")} unsubscribed or bounced, so they're not added back`);
+      `${plural(d.blocked.length, "person", "people")} unsubscribed, deleted or bounced, so they're not added back`);
     fillList($("imp-l-same"), d.unchanged.map((email) => li(email)),
       `${plural(d.unchanged.length, "person is", "people are")} already on the list, nothing to change`);
     fillList($("imp-l-skip"), d.skipped.map((s) => li(`Row ${s.row}: ${s.reason}`)),
@@ -844,10 +942,12 @@
 
   async function sendAll() {
     const n = previewData.summary.to_send;
+    const s = previewData.summary.from_shared;
+    const fromShared = s ? `\n\n${s === n ? "All of them are" : `${s} of them ${s === 1 ? "is" : "are"}`} real subscribers from the team's shared list.` : "";
     const groups = audience.tags.size ? ` tagged ${[...audience.tags].join(" or ")}` : "";
     const ok = await ask({
       title: `Send to ${plural(n, "person", "people")}?`,
-      message: `“${tpl.name}” will be emailed now to ${plural(n, "person", "people")}${groups}, as campaign “${previewData.campaign}”.\n\nThis can't be undone.`,
+      message: `“${tpl.name}” will be emailed now to ${plural(n, "person", "people")}${groups}, as campaign “${previewData.campaign}”.${fromShared}\n\nThis can't be undone.`,
       confirm: `Send to ${n}`,
     });
     if (!ok) return;
@@ -858,7 +958,8 @@
       pollJob();
     } catch (err) {
       toast(err.message, "error");
-      if (err.status === 409) schedulePreview(0);
+      if (shared.enabled && !$("g-pull").disabled) pullShared(); // shows the newest list, or why it can't be loaded
+      else schedulePreview(0);
     } finally {
       setBusy($("send"), false);
       updateSendState();
@@ -968,6 +1069,7 @@
     wireGlobal();
     wireRecipients();
     wireImport();
+    wireShared();
     wireCompose();
     try {
       await loadStatus();
@@ -976,6 +1078,7 @@
       renderJob();
       if (job.state === "running") pollJob();
       if (startTab) showTab(startTab);
+      pullShared();
     } catch (err) {
       if (err.status !== 401) showBanner("error", err.message);
     }
