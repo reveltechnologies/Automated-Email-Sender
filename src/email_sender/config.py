@@ -24,6 +24,7 @@ KEYS = (
     "SMTP_SECURITY",
     "SMTP_USERNAME",
     "SMTP_PASSWORD",
+    "IMAP_HOST",
     "SUBSCRIBERS_REPO",
     "SUBSCRIBERS_FILE",
     "SUBSCRIBERS_BRANCH",
@@ -61,6 +62,16 @@ class SharedSettings:
     repo: str
     file: str
     branch: str
+
+
+@dataclass(frozen=True)
+class InboxSettings:
+    """The mailbox to check for unsubscribe requests. Uses the same login as sending."""
+
+    host: str
+    username: str
+    password: str = field(repr=False)
+    unsubscribe_email: str = ""
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -107,6 +118,17 @@ def load_shared_settings(env_file: Path | None = Path(".env")) -> SharedSettings
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._/-]*", branch):
         raise ConfigError("SUBSCRIBERS_BRANCH isn't a valid branch name")
     return SharedSettings(repo, file, branch)
+
+
+def load_inbox_settings(env_file: Path | None = Path(".env")) -> InboxSettings | None:
+    """The mailbox to check, or None if IMAP_HOST isn't set."""
+    host = _read_values(env_file).get("IMAP_HOST", "").strip()
+    if not host:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?", host):
+        raise ConfigError("IMAP_HOST must be a server name such as imap.gmail.com")
+    settings = load_settings(env_file, require_smtp=True)
+    return InboxSettings(host, settings.smtp_username, settings.smtp_password, settings.unsubscribe_email)
 
 
 def load_settings(env_file: Path | None = Path(".env"), *, require_smtp: bool = True) -> Settings:

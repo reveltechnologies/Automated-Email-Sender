@@ -14,6 +14,8 @@ import hmac
 import json
 import os
 import secrets
+import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -25,14 +27,17 @@ FILE_NAME = "do_not_email.json"
 class DoNotEmail:
     def __init__(self, path: Path):
         self.path = path
+        self._lock = threading.Lock()  # changes are read-modify-write
 
     def _load(self) -> dict:
         if not self.path.is_file():
-            return {"key": secrets.token_hex(32), "blocked": {}}
+            return {"key": secrets.token_hex(32), "blocked": {}, "allowed": {}}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             bytes.fromhex(data["key"])
-            if not data["key"] or not isinstance(data["blocked"], dict):
+            allowed = data.setdefault("allowed", {})
+            if not data["key"] or not isinstance(data["blocked"], dict) or not isinstance(allowed, dict) \
+                    or not all(isinstance(when, (int, float)) for when in allowed.values()):
                 raise ValueError
             return data
         except (ValueError, KeyError, TypeError):
@@ -57,14 +62,25 @@ class DoNotEmail:
             return set()
         return {email for email in emails if self._fingerprint(data["key"], email) in data["blocked"]}
 
-    def add(self, email: str) -> None:
+    def allowed_at(self, email: str) -> float:
+        """When this address was last allowed again (seconds since 1970, 0 if never). Older requests don't count."""
         data = self._load()
-        data["blocked"].setdefault(self._fingerprint(data["key"], email), date.today().isoformat())
-        self._save(data)
+        return data["allowed"].get(self._fingerprint(data["key"], email), 0)
+
+    def add(self, email: str) -> None:
+        with self._lock:
+            data = self._load()
+            fingerprint = self._fingerprint(data["key"], email)
+            if fingerprint not in data["blocked"]:
+                data["blocked"][fingerprint] = date.today().isoformat()
+                self._save(data)
 
     def remove(self, email: str) -> bool:
-        data = self._load()
-        found = data["blocked"].pop(self._fingerprint(data["key"], email), None) is not None
-        if found:
+        """Allow an address again, and remember when, so an old request in the mailbox doesn't block it again."""
+        with self._lock:
+            data = self._load()
+            fingerprint = self._fingerprint(data["key"], email)
+            found = data["blocked"].pop(fingerprint, None) is not None
+            data["allowed"][fingerprint] = time.time()
             self._save(data)
         return found

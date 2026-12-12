@@ -13,6 +13,7 @@ Copy `.env.example` to `.env` and fill it in. Any of these can also be set as re
 | `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` | to send | Not needed for previews. |
 | `SMTP_PORT` | no | Defaults to 587 (`starttls`) or 465 (`ssl`). |
 | `SMTP_SECURITY` | no | `starttls` (default) or `ssl`. Unencrypted connections are refused. |
+| `IMAP_HOST` | no | Mail server to check for unsubscribe requests, for example `imap.gmail.com`. Leave it out to turn the check off. |
 | `SUBSCRIBERS_REPO` | no | Address of the private git repository with the team's shared list. Leave it out to use only your own list. |
 | `SUBSCRIBERS_FILE`, `SUBSCRIBERS_BRANCH` | no | Where the list is in that repository. Defaults: `Automated-Email-Sender/email-newsletter-subscribers.json` and `main`. |
 
@@ -73,6 +74,22 @@ Click **Unsubscribe** next to the person, or **Unsubscribe…** and paste their 
 If a step fails, for example because you're offline, the page tells you which one. Unsubscribe the same address again to finish.
 
 If they sign up again themselves later, click **Allow again** next to them in the shared list.
+
+### Unsubscribe requests by email
+
+Set `IMAP_HOST` in `.env`, and the tool checks the mailbox you send from. It does this when you open the page, every 15 minutes while the page is open, and **right before every send**. If the mailbox can't be checked, nothing is sent. The command line checks it too, with `--send`.
+
+| What they sent | What happens |
+| --- | --- |
+| **A clear request:** the subject is "unsubscribe" (the link in the footer does this), or their reply starts with "unsubscribe" or similar | They get no more emails, straight away. Click **Delete** (or **Delete all**) to delete their details. |
+| **Anything less certain**, such as "how do I unsubscribe?" or "please remove me", or the sender address looks faked | It's shown for you to read. They **still get emails** until you click **Unsubscribe**. |
+| **A clear request from an address that isn't on any list** | It's shown so you can look for the address they signed up with. |
+
+- **Not a request** removes a message from the list and lets the person get emails again. A newer request from them still counts.
+- Only what the person wrote counts, not the quoted email below it.
+- It looks back 180 days and includes archived mail and the spam folder.
+- It recognises common wording in English and a few phrases in other languages, so it can miss a request. Keep reading your replies.
+- Requests sent to a different `UNSUBSCRIBE_EMAIL` mailbox aren't found. The page warns you about this.
 
 ### Importing sign-ups (Google Forms, spreadsheets, pasted lists)
 

@@ -445,6 +445,113 @@
     schedulePreview(0);
   }
 
+  // Unsubscribe requests found in the mailbox. Clear ones are blocked by the server straight away;
+  // deleting someone's details is always a click here.
+  const CHECK_EVERY = 15 * 60 * 1000;
+  let inbox = { enabled: false, error: "", warning: "", checked_at: null, requests: [] };
+  let deleting = false;
+
+  const clearRequests = () => inbox.requests.filter((r) => r.kind === "clear");
+
+  function renderInbox() {
+    $("u-wrap").hidden = !inbox.enabled;
+    if (!inbox.enabled) return;
+    const button = (action, label, cls = "") => {
+      const b = el("button", { type: "button", class: `btn small ${cls}`, "data-action": action, text: label });
+      b.disabled = deleting;
+      return b;
+    };
+    const actions = (r) => r.kind === "unknown" ? [button("other", "Find them…"), button("dismiss", "Dismiss")]
+      : r.kind === "clear" ? [button("dismiss", "Not a request"), button("unsubscribe", "Delete", "danger")]
+      : [button("dismiss", "Not a request"), button("unsubscribe", "Unsubscribe", "danger")];
+    const meaning = (r) => r.kind === "unknown" ? "Asked to unsubscribe, but isn't on any list. They may have signed up with another address."
+      : r.blocked ? "Gets no more emails. Details not deleted yet."
+      : "Please read this one. They still get emails.";
+    $("u-table").tBodies[0].replaceChildren(...inbox.requests.map((r) => el("tr", { "data-email": r.email },
+      el("td", { text: r.email }),
+      el("td", { text: new Date(r.received).toLocaleString() }),
+      el("td", {}, el("div", { text: r.excerpt ? `“${r.excerpt}”` : "Subject: unsubscribe" }), el("div", { class: "muted small", text: meaning(r) })),
+      el("td", {}, ...actions(r)),
+    )));
+    $("u-card").hidden = inbox.requests.length === 0;
+    const n = clearRequests().length;
+    $("u-all").hidden = n < 2 || deleting;
+    $("u-all").textContent = `Delete all ${n} who clearly asked`;
+    const when = inbox.checked_at ? ` · mailbox checked ${new Date(inbox.checked_at).toLocaleTimeString()}` : "";
+    $("u-status").textContent = `${inbox.requests.length ? `${plural(inbox.requests.length, "request", "requests")} to handle` : inbox.checked_at ? "Nothing to handle" : "Not checked yet"}${when}`;
+    $("u-error").hidden = !inbox.error;
+    $("u-error").textContent = inbox.error ? `${inbox.error} Nothing can be sent until the mailbox can be checked.` : "";
+    $("u-warning").hidden = !inbox.warning;
+    $("u-warning").textContent = inbox.warning;
+  }
+
+  async function checkInbox() {
+    if (deleting || $("u-check").dataset.label) return;
+    if (!status?.inbox_enabled) { inbox = { ...inbox, enabled: false }; renderInbox(); return; }
+    $("u-wrap").hidden = false;
+    $("u-status").textContent = "Reading the mailbox…";
+    setBusy($("u-check"), true, "Checking…");
+    try {
+      inbox = await api("POST", "/api/inbox/check", {});
+      shared = inbox.shared; // the check can have blocked people on it
+    } catch (err) {
+      inbox = { ...inbox, enabled: true, error: err.message };
+    } finally {
+      setBusy($("u-check"), false);
+    }
+    renderInbox();
+    renderShared();
+    schedulePreview(0);
+  }
+
+  async function deleteAllRequests() {
+    if (deleting || !(await listIsSaved())) return;
+    const emails = clearRequests().map((r) => r.email);
+    const ok = await ask({ title: `Delete ${plural(emails.length, "person", "people")}?`, danger: true, confirm: `Delete ${emails.length}`,
+      message: `They all asked to unsubscribe. Their details are deleted from every list this tool uses${shared.enabled ? ", including the team's shared list on GitHub" : ""}.\n\n${emails.slice(0, 15).join("\n")}${emails.length > 15 ? `\n… and ${emails.length - 15} more` : ""}\n\nThe deletion can't be undone here.` });
+    if (!ok) return;
+    deleting = true;
+    const problems = [];
+    let finished = 0;
+    try {
+      for (const email of emails) {
+        renderInbox();
+        $("u-progress").textContent = `Deleting ${finished + 1} of ${emails.length}…`;
+        const d = await api("POST", "/api/unsubscribe", { email });
+        shared = d.shared;
+        inbox = d.inbox;
+        problems.push(...d.problems.map((p) => `${email}: ${p}`));
+        if (d.problems.length) break; // the next one would most likely fail the same way
+        finished += 1;
+      }
+    } catch (err) {
+      problems.push(err.message);
+    } finally {
+      deleting = false;
+      $("u-progress").textContent = "";
+    }
+    await loadRecipients().catch((err) => problems.push(err.message));
+    renderInbox();
+    renderShared();
+    loadTags().catch(() => {});
+    schedulePreview(0);
+    if (problems.length) {
+      await ask({ title: `${finished} of ${emails.length} deleted`, message: [...problems, "None of them get emails any more. Click Delete again later to finish."].join("\n\n") });
+    } else toast(`${plural(finished, "person", "people")} deleted.`);
+  }
+
+  async function dismissRequest(email) {
+    const ok = await ask({ title: "Not an unsubscribe request?", confirm: "Dismiss",
+      message: `The message from ${email} disappears from this list, and they can get emails again. A new request from them will still show up.` });
+    if (!ok) return;
+    const d = await api("POST", "/api/unsubscribe/undo", { email });
+    shared = d.shared;
+    inbox = d.inbox;
+    renderInbox();
+    renderShared();
+    schedulePreview(0);
+  }
+
   async function unsubscribe(email) {
     if (!(await listIsSaved())) return;
     const who = email || await ask({ title: "Who wants to unsubscribe?",
@@ -459,6 +566,7 @@
     try {
       const d = await api("POST", "/api/unsubscribe", { email: who });
       shared = d.shared;
+      inbox = d.inbox;
       await loadRecipients();
       if (d.complete) toast(d.done.join(" "));
       else await ask({ title: "They won't be emailed, but not everything is deleted yet",
@@ -468,6 +576,7 @@
     } finally {
       setBusy($("r-unsub"), false);
       renderShared();
+      renderInbox();
       loadTags().catch(() => {});
       schedulePreview(0);
     }
@@ -479,13 +588,25 @@
     if (!ok) return;
     const d = await api("POST", "/api/unsubscribe/undo", { email });
     shared = d.shared;
+    inbox = d.inbox;
     renderShared();
+    renderInbox();
     schedulePreview(0);
     toast(`${email} can get emails again.`);
   }
 
   function wireShared() {
     $("g-pull").addEventListener("click", pullShared);
+    $("u-check").addEventListener("click", checkInbox);
+    $("u-all").addEventListener("click", () => deleteAllRequests().catch((err) => toast(err.message, "error")));
+    $("u-table").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (!button) return;
+      const email = button.closest("tr").dataset.email;
+      const action = { dismiss: () => dismissRequest(email), other: () => unsubscribe(""), unsubscribe: () => unsubscribe(email) }[button.dataset.action];
+      action().catch((err) => toast(err.message, "error"));
+    });
+    setInterval(() => { if (status?.inbox_enabled && job?.state !== "running") checkInbox(); }, CHECK_EVERY);
     $("r-unsub").addEventListener("click", () => unsubscribe(""));
     $("r-search").addEventListener("input", renderShared);
     $("g-table").addEventListener("click", (event) => {
@@ -958,7 +1079,9 @@
       pollJob();
     } catch (err) {
       toast(err.message, "error");
-      if (shared.enabled && !$("g-pull").disabled) pullShared(); // shows the newest list, or why it can't be loaded
+      // Show the newest list and requests, or why they can't be loaded.
+      if (status?.inbox_enabled) checkInbox();
+      else if (shared.enabled && !$("g-pull").disabled) pullShared();
       else schedulePreview(0);
     } finally {
       setBusy($("send"), false);
@@ -1078,7 +1201,8 @@
       renderJob();
       if (job.state === "running") pollJob();
       if (startTab) showTab(startTab);
-      pullShared();
+      await pullShared(); // first, so the mailbox check knows everyone on the shared list
+      checkInbox();
     } catch (err) {
       if (err.status !== 401) showBanner("error", err.message);
     }

@@ -39,6 +39,26 @@
         <button class="btn primary" type="button" id="r-save" disabled>Save list</button>
       </div>
     </div>
+    <div id="u-wrap" hidden>
+      <div class="list-head">
+        <h2>Unsubscribe requests</h2>
+        <span class="muted small" id="u-status"></span>
+        <span class="spacer"></span>
+        <button class="btn small" type="button" id="u-check">Check mailbox</button>
+      </div>
+      <div class="error-box" id="u-error" hidden></div>
+      <div class="note warn" id="u-warning" hidden></div>
+      <div class="card flush table-wrap shared" id="u-card" hidden>
+        <table class="grid static" id="u-table">
+          <thead><tr><th>From</th><th>Received</th><th>What they wrote</th><th><span class="sr">Actions</span></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="list-foot">
+        <button class="btn danger" type="button" id="u-all" hidden></button>
+        <span class="muted small" id="u-progress"></span>
+      </div>
+    </div>
     <div id="g-wrap" hidden>
       <div class="list-head">
         <h2>Team's shared list</h2>

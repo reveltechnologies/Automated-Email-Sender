@@ -27,9 +27,10 @@ from .. import __version__
 from ..blocklist import FILE_NAME as BLOCKLIST_NAME
 from ..blocklist import DoNotEmail
 from ..campaign import Plan, build_messages, build_test_message, plan_campaign, sample_recipient
-from ..config import ConfigError, SharedSettings, load_settings, load_shared_settings
+from ..config import ConfigError, SharedSettings, load_inbox_settings, load_settings, load_shared_settings
 from ..importer import (MAX_SOURCE_LENGTH, ImportFileError, Mapping, apply_import, decode_upload, guess_mapping,
                         parse_tags, plan_import, read_table, split_address)
+from ..inbox import InboxError, Request, check_requests
 from ..recipients import Recipient, RecipientError, is_valid_email
 from ..sender import SendLog, build_message, open_smtp, send_all, send_test
 from ..shared_list import SHARED_TAG, SharedList, SharedListError, SharedPeople
@@ -119,6 +120,10 @@ class App:
         # The shared list is only kept in memory: (where it came from, the people, when).
         self.shared: tuple[SharedSettings, SharedPeople, str] | None = None
         self.shared_error = ""
+        self.requests: list[Request] = []  # unsubscribe requests found in the mailbox
+        self.inbox_error = ""
+        self.inbox_checked: str | None = None
+        self.open_inbox = None  # tests swap this for a fake mailbox
         self.connect = open_smtp  # tests swap this for a fake server
 
     # ---- input helpers -------------------------------------------------
@@ -201,6 +206,58 @@ class App:
             pass  # the view carries the error, next to the last list that did load
         return self.shared_view()
 
+    # ---- unsubscribe requests ------------------------------------------
+    def _known_addresses(self) -> set[str]:
+        """Everyone whose address this tool still has somewhere."""
+        known = self.log.addresses()
+        data = self.table.load()
+        column = data["columns"].index("email")
+        known.update(row[column].strip().lower() for row in data["rows"])
+        if self.shared is not None:
+            known.update(p.email for p in self.shared[1].people)
+        return known - {""}
+
+    def _check_inbox(self) -> None:
+        """Read the mailbox, if that is set up, and block everyone who clearly asked. Raises if it can't be read."""
+        settings = load_inbox_settings(self.env_file)
+        if settings is None:
+            return
+        try:
+            self.requests = check_requests(settings, self._known_addresses(), self.blocklist, self.open_inbox)
+        except InboxError as exc:
+            self.inbox_error = str(exc)
+            raise
+        self.inbox_error = ""
+        self.inbox_checked = datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def inbox_view(self) -> dict:
+        view = {"enabled": True, "error": "", "warning": "", "checked_at": self.inbox_checked, "requests": []}
+        try:
+            settings = load_inbox_settings(self.env_file)
+        except ConfigError as exc:
+            return {**view, "error": str(exc)}
+        if settings is None:
+            return {**view, "enabled": False}
+        warning = ""
+        if settings.unsubscribe_email.lower() != settings.username.lower():
+            warning = (f"Unsubscribe requests go to {settings.unsubscribe_email}, but this checks the mailbox of "
+                       f"{settings.username}. Requests sent to the other address may not show up here.")
+        known = self._known_addresses()
+        blocked = self.blocklist.matching(r.email for r in self.requests)
+        still_open = [r for r in self.requests if r.received > self.blocklist.allowed_at(r.email)
+                      and (r.email in known or (r.kind == "unknown" and r.email not in blocked))]
+        requests = [{"email": r.email, "kind": r.kind, "excerpt": r.excerpt, "blocked": r.email in blocked,
+                     "received": datetime.fromtimestamp(r.received).astimezone().isoformat(timespec="seconds")}
+                    for r in still_open]
+        return {**view, "error": self.inbox_error, "warning": warning, "requests": requests}
+
+    def check_inbox(self) -> dict:
+        try:
+            self._check_inbox()
+        except (ConfigError, InboxError):
+            pass  # the view carries the error
+        return {**self.inbox_view(), "shared": self.shared_view()}
+
     def unsubscribe(self, body: dict) -> dict:
         """Stop emailing someone and delete their details everywhere this tool keeps them.
 
@@ -237,14 +294,16 @@ class App:
                 except (StoreError, OSError, ValueError) as exc:
                     problems.append(f"Not deleted from {label}: {exc}")
             self.job.forget(email)
-        return {"complete": not problems, "done": done, "problems": problems, "shared": self.shared_view()}
+        return {"complete": not problems, "done": done, "problems": problems, "shared": self.shared_view(),
+                "inbox": self.inbox_view()}
 
     def allow_again(self, body: dict) -> dict:
-        """Undo the block, for someone who signed up again themselves."""
+        """Undo the block (they signed up again), or dismiss a message that wasn't an unsubscribe request."""
         email = split_address(" ".join(self._text(body, "email").split()))[1]
         if not email:
             raise StoreError("Enter a valid email address.")
-        return {"found": self.blocklist.remove(email), "shared": self.shared_view()}
+        return {"found": self.blocklist.remove(email), "shared": self.shared_view(),
+                "inbox": self.inbox_view()}
 
     # ---- endpoints -----------------------------------------------------
     def status(self) -> dict:
@@ -263,8 +322,12 @@ class App:
             shared_enabled = load_shared_settings(self.env_file) is not None
         except ConfigError:
             shared_enabled = True  # the shared list section shows what's wrong
+        try:
+            inbox_enabled = load_inbox_settings(self.env_file) is not None
+        except ConfigError:
+            inbox_enabled = True  # same for the unsubscribe requests section
         return {
-            "shared_enabled": shared_enabled,
+            "shared_enabled": shared_enabled, "inbox_enabled": inbox_enabled,
             "version": __version__, "sender": sender, "config_error": config_error,
             "smtp_ready": smtp_error is None, "smtp_error": smtp_error,
             "paths": {"recipients": str(self.recipients_path.resolve()),
@@ -349,6 +412,7 @@ class App:
             template = self.templates.load(name)
             settings = load_settings(self.env_file, require_smtp=True)
             self._pull_shared()  # always send from the newest list, or not at all
+            self._check_inbox()  # and never to someone who asked to unsubscribe a minute ago
             plan = self._plan(body, name)
             if not plan.pending:
                 raise StoreError("Everyone in this group has already received this campaign.")
@@ -555,7 +619,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(exc.status, str(exc), exc.details)
         except (ConfigError, RecipientError, TemplateError, ImportFileError) as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
-        except SharedListError as exc:
+        except (SharedListError, InboxError) as exc:
             self._error(HTTPStatus.BAD_GATEWAY, str(exc))
         except smtplib.SMTPAuthenticationError:
             self._error(HTTPStatus.BAD_GATEWAY, AUTH_HINT)
@@ -582,6 +646,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                body.get("version")),
             ("GET", "/api/tags"): app.tags,
             ("POST", "/api/shared/pull"): app.pull_shared,
+            ("POST", "/api/inbox/check"): app.check_inbox,
             ("POST", "/api/unsubscribe"): lambda: app.unsubscribe(body),
             ("POST", "/api/unsubscribe/undo"): lambda: app.allow_again(body),
             ("POST", "/api/import/preview"): lambda: app.import_preview(body),

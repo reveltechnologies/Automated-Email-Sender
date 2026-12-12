@@ -11,6 +11,7 @@ The `email_sender` package. Standard library only.
 | `sender.py` | Builds one message per recipient (with unsubscribe footer and header), sends over an encrypted SMTP session, and keeps the resumable delivery log. |
 | `importer.py` | Reads sign-up files (CSV, Google Forms .zip, pasted lists), guesses the columns, and merges them into the list without duplicates or re-subscribing anyone who opted out. |
 | `shared_list.py` | Reads the team's subscriber list from a private git repository, and removes one person from it. Uses temporary downloads only and never force-pushes. |
+| `inbox.py` | Finds unsubscribe requests in the sending mailbox (read-only IMAP), ignoring the quoted text in replies. |
 | `blocklist.py` | Remembers people who opted out as keyed fingerprints, without storing their address. |
 | `campaign.py` | Works out who a campaign goes to and builds the messages. Shared by the command line and the web page. |
 | `web/server.py` | `email-sender ui`: local-only HTTP server with a token-protected JSON API and the background send job. |

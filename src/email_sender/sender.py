@@ -89,6 +89,13 @@ class SendLog:
                 if row.get("campaign") == campaign and row.get("result") == "sent"
             }
 
+    def addresses(self) -> set[str]:
+        """Everyone in the log who can still be identified."""
+        if not self.path.is_file():
+            return set()
+        with self.path.open(newline="", encoding="utf-8") as fh:
+            return {email for row in csv.DictReader(fh) if "@" in (email := (row.get("email") or "").strip().lower())}
+
     def summary(self) -> list[dict]:
         """Per campaign: how many people got it, how many still failed, and when it last ran."""
         if not self.path.is_file():

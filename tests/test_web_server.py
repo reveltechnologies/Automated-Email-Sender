@@ -10,9 +10,11 @@ from pathlib import Path
 from unittest import mock
 
 from email_sender.config import KEYS
+from email_sender.inbox import InboxError
 from email_sender.shared_list import SharedListError
 from email_sender.web.server import App, make_server
 
+from .fake_inbox import QUOTED, FakeInbox, mail
 from .fake_remote import LIST_FILE, PEOPLE as SHARED_PEOPLE, FakeRemoteTestCase, as_file
 from .helpers import FakeSMTP
 
@@ -431,6 +433,75 @@ class SharedListTests(FakeRemoteTestCase, ServerTestCase):
         self.assertTrue(self.post("/api/unsubscribe", email="bo@example.com")[1]["complete"])
         self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE))
         self.assertEqual(self.preview()["summary"]["to_send"], 2)
+
+
+class InboxTests(SharedListTests):
+    """Unsubscribe requests arriving by email. Also runs every shared list test again with the mailbox check on."""
+
+    def setUp(self):
+        super().setUp()
+        self.env.write_text(self.env.read_text(encoding="utf-8") + "IMAP_HOST=imap.example.com\n", encoding="utf-8")
+        self.inbox = FakeInbox()
+        self.app.open_inbox = self.inbox
+
+    def check(self):
+        status, view = self.post("/api/inbox/check")
+        self.assertEqual(status, 200, view)
+        return view
+
+    def test_clear_request_is_blocked_at_once_and_deleted_on_click(self):
+        self.post("/api/shared/pull")
+        self.inbox.add(mail("Yi <yi@example.com>", text="unsubscribe" + QUOTED))
+        self.inbox.add(mail("bo@example.com", text="Love it, thanks!" + QUOTED))
+        before = self.commit_count()
+        view = self.check()
+        self.assertEqual([(r["email"], r["kind"], r["blocked"], r["excerpt"]) for r in view["requests"]],
+                         [("yi@example.com", "clear", True, "unsubscribe")])
+        self.assertTrue(view["shared"]["people"][2]["blocked"])
+        self.assertEqual(self.preview()["summary"]["to_send"], 3)
+        self.assertEqual(self.commit_count(), before)  # reading the mailbox never deletes anything
+
+        body = self.post("/api/unsubscribe", email="yi@example.com")[1]
+        self.assertTrue(body["complete"], body)
+        self.assertEqual(body["inbox"]["requests"], [])
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE[:2]))
+        self.assertEqual(self.check()["requests"], [])
+
+    def test_a_request_that_arrives_just_before_sending_is_respected(self):
+        self.post("/api/shared/pull")
+        self.assertEqual(self.preview()["summary"]["to_send"], 4)
+        self.inbox.add(mail("cy@example.com", "unsubscribe"))
+        self.assertEqual(self.send(4)[0], 409)
+        self.assertEqual(self.smtp.sent, [])
+        self.assertEqual(self.send(3)[0], 200)
+        self.wait_for_job()
+        self.assertNotIn("cy@example.com", " ".join(self.sent_to()))
+
+    def test_nothing_is_sent_when_the_mailbox_cannot_be_checked(self):
+        self.post("/api/shared/pull")
+        self.inbox.error = InboxError("mailbox offline")
+        self.assertEqual(self.send(4)[0], 502)
+        self.assertEqual(self.smtp.sent, [])
+        self.assertIn("mailbox offline", self.check()["error"])
+
+    def test_unclear_messages_wait_for_a_person_and_can_be_dismissed(self):
+        self.post("/api/shared/pull")
+        self.inbox.add(mail("bo@example.com", text="please don't unsubscribe me" + QUOTED))
+        view = self.check()
+        self.assertEqual([(r["kind"], r["blocked"]) for r in view["requests"]], [("review", False)])
+        self.assertEqual(self.preview()["summary"]["to_send"], 4)
+        self.assertEqual(self.post("/api/unsubscribe/undo", email="bo@example.com")[1]["inbox"]["requests"], [])
+        self.assertEqual(self.check()["requests"], [])
+
+    def test_wrong_mailbox_is_pointed_out(self):
+        self.assertEqual(self.check()["warning"], "")
+        self.env.write_text(self.env.read_text(encoding="utf-8") + "UNSUBSCRIBE_EMAIL=other@example.com\n", encoding="utf-8")
+        self.assertIn("other@example.com", self.check()["warning"])
+
+    def test_works_without_a_shared_list(self):
+        self.env.write_text(ENV, encoding="utf-8")
+        self.assertFalse(self.check()["enabled"])
+        self.assertFalse(self.request("GET", "/api/status")[1]["inbox_enabled"])
 
 
 class CliEntryTests(unittest.TestCase):

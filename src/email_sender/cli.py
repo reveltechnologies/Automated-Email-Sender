@@ -16,8 +16,9 @@ from . import __version__
 from .blocklist import FILE_NAME as BLOCKLIST_NAME
 from .blocklist import DoNotEmail
 from .campaign import build_messages, build_test_message, plan_campaign, sample_recipient
-from .config import ConfigError, Settings, load_settings
-from .recipients import Recipient, RecipientError, is_valid_email
+from .config import ConfigError, Settings, load_inbox_settings, load_settings
+from .inbox import InboxError, check_requests
+from .recipients import Recipient, RecipientError, is_valid_email, load_recipients
 from .sender import SendLog, open_smtp, send_all, send_test
 from .templates import TemplateError, load_template
 
@@ -88,8 +89,17 @@ def run(args: argparse.Namespace) -> int:
     settings = load_settings(args.env_file, require_smtp=bool(args.send or args.test_to))
     template = load_template(args.template, args.html)
     log = SendLog(args.log)
+    blocklist = DoNotEmail(args.log.with_name(BLOCKLIST_NAME))
+    inbox = load_inbox_settings(args.env_file) if args.send else None
+    if inbox is not None:
+        known = {r.email for r in load_recipients(args.recipients).recipients}
+        for request in check_requests(inbox, known, blocklist):
+            if request.kind == "clear":
+                print(f"{request.email} asked to unsubscribe and gets no more emails.")
+            else:
+                print(f"please check: a message from {request.email} may be an unsubscribe request.")
     plan = plan_campaign(args.recipients, set(args.tag), args.campaign or args.template.stem, log, args.limit,
-                         blocklist=DoNotEmail(args.log.with_name(BLOCKLIST_NAME)))
+                         blocklist=blocklist)
     for reason in plan.skipped:
         print(f"skipped {reason}")
 
@@ -137,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     except smtplib.SMTPAuthenticationError:
         print("error: the SMTP server rejected the login. Check SMTP_USERNAME and SMTP_PASSWORD "
               "(Gmail and Outlook need an app password, not your normal password).", file=sys.stderr)
-    except (ConfigError, RecipientError, TemplateError) as exc:
+    except (ConfigError, RecipientError, TemplateError, InboxError) as exc:
         print(f"error: {exc}", file=sys.stderr)
     except (smtplib.SMTPException, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

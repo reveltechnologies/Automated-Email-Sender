@@ -41,6 +41,14 @@ Only email people who **signed up** to test or to receive updates. Laws such as 
 - Importing never re-subscribes anyone whose status is `unsubscribed`, `bounced` or anything else that blocks them.
 - The import file stays on your computer. The page reads it and passes it to the local server only.
 
+## Reading the mailbox
+
+With `IMAP_HOST` set, the tool looks for unsubscribe requests in the mailbox it sends from.
+
+- The mailbox is opened **read-only**. Nothing is marked as read, moved or deleted.
+- It opens only replies and unsubscribe messages from people on your lists. For other messages with "unsubscribe" in the subject it reads just the sender and subject. Nothing from the mailbox is saved on disk.
+- A sender address can be faked, so an email alone never deletes anyone. It can only stop emails to them, which you can undo. Deleting always takes a click.
+
 ## What "unsubscribe and delete" removes, and what it doesn't
 
 **Removed:** their entry in the current shared list, their row in your own list and its `.bak` copy, and their address in the sending history.
