@@ -152,7 +152,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .error-box .btn { margin-top: 8px; }
 
 /* ---------- recipients table ---------- */
-.table-wrap { overflow: auto; max-height: calc(100vh - 290px); min-height: 160px; }
+/* .card.flush hides what doesn't fit, so this needs both classes to win and let long lists scroll. */
+.card.table-wrap { overflow: auto; max-height: max(320px, calc(100vh - 290px)); min-height: 160px; }
 .grid { width: 100%; border-collapse: collapse; }
 .grid th {
   position: sticky; top: 0; z-index: 1;
@@ -269,7 +270,7 @@ details.list li .muted { margin-left: 6px; }
 /* ---------- shared list ---------- */
 .list-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 10px; }
 .list-head h2 { margin: 0; }
-.table-wrap.shared { max-height: 340px; min-height: 0; margin-bottom: 0; }
+.card.table-wrap.shared { max-height: max(320px, 60vh); min-height: 0; margin-bottom: 0; }
 .table-wrap.shared td { padding: 6px 10px; }
 .table-wrap.shared td:last-child { text-align: right; white-space: nowrap; }
 .table-wrap.shared td .btn + .btn { margin-left: 6px; }
