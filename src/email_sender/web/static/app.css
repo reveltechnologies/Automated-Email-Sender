@@ -275,6 +275,10 @@ details.list li .muted { margin-left: 6px; }
 .table-wrap.shared td .btn + .btn { margin-left: 6px; }
 .table-wrap.shared tr.inactive td:first-child { color: var(--muted); text-decoration: line-through; }
 .list-hint { margin: 8px 2px 24px; }
+#r-table .to-team { display: none; }
+#r-table.team .to-team { display: inline-block; }
+#r-table.team .act { width: auto; white-space: nowrap; }
+#add .field input { margin-bottom: 0; }
 .list-foot { display: flex; align-items: center; gap: 10px; margin: 10px 0 24px; }
 #u-table td { overflow-wrap: anywhere; }
 

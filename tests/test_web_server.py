@@ -404,6 +404,36 @@ class SharedListTests(FakeRemoteTestCase, ServerTestCase):
         self.assertTrue(self.post("/api/unsubscribe/undo", email="ana@example.com")[1]["found"])
         self.assertEqual(self.preview()["summary"]["to_send"], 1)
 
+    def test_add_then_unsubscribe_then_add_again(self):
+        status, body = self.post("/api/shared/add", email="New@example.com", first_name="New", last_name="Person")
+        self.assertEqual((status, body["added"]), (200, True), body)
+        self.assertEqual(body["shared"]["people"][-1]["name"], "New Person")
+        self.assertIn(b"new@example.com", self.remote_file())
+        self.assertFalse(self.post("/api/shared/add", email="new@example.com")[1]["added"])
+
+        self.assertTrue(self.post("/api/unsubscribe", email="new@example.com")[1]["complete"])
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE))
+        status, body = self.post("/api/shared/add", email="new@example.com")
+        self.assertEqual((status, body["details"]), (409, [{"unsubscribed": True}]))
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE))
+        body = self.post("/api/shared/add", email="new@example.com", allow=True)[1]
+        self.assertFalse(body["shared"]["people"][-1]["blocked"])
+
+    def test_move_from_own_list(self):
+        self.assertTrue(self.post("/api/shared/add", email="cy@example.com", first_name="Cy", move=True)[1]["added"])
+        self.assertIn(b"cy@example.com", self.remote_file())
+        self.assertNotIn("cy@example.com", (self.root / "data" / "recipients.csv").read_text(encoding="utf-8-sig"))
+        with mock.patch("email_sender.web.server.SharedList.add", side_effect=SharedListError("offline")):
+            self.assertEqual(self.post("/api/shared/add", email="bo@example.com", move=True)[0], 502)
+        self.assertIn("bo@example.com", (self.root / "data" / "recipients.csv").read_text(encoding="utf-8-sig"))
+
+    def test_add_refuses_bad_addresses_and_needs_a_shared_list(self):
+        before = self.commit_count()
+        self.assertEqual(self.post("/api/shared/add", email="nope")[0], 400)
+        self.env.write_text(ENV, encoding="utf-8")
+        self.assertEqual(self.post("/api/shared/add", email="new@example.com")[0], 400)
+        self.assertEqual(self.commit_count(), before)
+
     def test_unsubscribe_still_blocks_when_github_fails_and_can_be_finished_later(self):
         self.post("/api/shared/pull")
         good = self.env.read_text(encoding="utf-8")

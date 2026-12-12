@@ -11,8 +11,8 @@ How the repository is treated:
   deleted afterwards. Nothing is checked out and only the subscriber file's
   content is requested, so other files in the repository never reach this
   computer.
-* The only change ever pushed is removing one person from that one file. The
-  new version is checked before the push, and pushes are never forced, so a
+* The only changes ever pushed are adding or removing one person in that one
+  file. The new version is checked before the push, and pushes are never forced, so a
   teammate's change can't be overwritten.
 * Commit messages never contain names or addresses. Old versions stay in the
   repository's git history (see docs/Privacy-and-Security.md).
@@ -27,13 +27,16 @@ import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 
 from .config import SharedSettings
 from .recipients import Recipient, is_valid_email
 
 SHARED_TAG = "newsletter"  # lets the page and --tag pick just these people
 COMMIT_MESSAGE = "Remove an unsubscribed person from the newsletter list"
+ADD_MESSAGE = "Add a person to the newsletter list"
 GIT_TIMEOUT = 60
 PUSH_ATTEMPTS = 3
 
@@ -114,22 +117,35 @@ def without_person(raw: bytes, email: str) -> bytes | None:
     data = _parse(raw)
     before = data["subscribers"]
     keep = [entry for entry in before if _email_of(entry) != email]
-    if len(keep) == len(before):
-        return None
+    return None if len(keep) == len(before) else _rewrite(raw, data, keep)
 
+
+def with_person(raw: bytes, email: str, first_name: str = "", last_name: str = "", day: date | None = None) -> bytes | None:
+    """The file with one more person at the end, keeping its layout. None if they are already in it."""
+    email = email.strip().lower()
+    data = _parse(raw)
+    if any(_email_of(entry) == email for entry in data["subscribers"]):
+        return None
+    names = {"first_name": _clean(first_name), "last_name": _clean(last_name)}
+    person = {**{key: value for key, value in names.items() if value},
+              "email": email, "subscription_date": (day or date.today()).isoformat()}
+    return _rewrite(raw, data, [*data["subscribers"], person])
+
+
+def _rewrite(raw: bytes, data: dict, subscribers: list[dict]) -> bytes:
     bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
     newline = "\r\n" if "\r\n" in text else "\n"
     body = text.replace("\r\n", "\n")
     ending = body[len(body.rstrip()):]
-    # Reproduce the file's own formatting so the commit shows only the removed person.
+    # Reproduce the file's own formatting so the commit shows only the person who was added or removed.
     layouts = [{"indent": indent, "ensure_ascii": ascii_only} for indent in (2, 4, "\t", None)
                for ascii_only in (False, True)]
     layout = next((o for o in layouts if json.dumps(data, **o) == body.rstrip()), layouts[0])
-    result = json.dumps({**data, "subscribers": keep}, **layout) + ending
+    result = json.dumps({**data, "subscribers": subscribers}, **layout) + ending
     new_raw = (b"\xef\xbb\xbf" if bom else b"") + result.replace("\n", newline).encode("utf-8")
 
-    if _parse(new_raw) != {**data, "subscribers": keep}:
+    if _parse(new_raw) != {**data, "subscribers": subscribers}:
         raise SharedListError("Stopped before changing the shared list: the new version didn't pass the safety check.")
     return new_raw
 
@@ -170,7 +186,7 @@ class SharedList:
             raise SharedListError("Can't reach GitHub. Check your internet connection and try again.")
         if command == "push" and ("protected branch" in low or "gh006" in low or "gh013" in low):
             raise SharedListError(f"GitHub doesn't allow direct changes to the '{self.settings.branch}' branch, so the "
-                                  "person couldn't be deleted there. Ask the repository owner.")
+                                  "shared list couldn't be updated. Ask the repository owner.")
         if command == "push" and re.search(r"fetch first|non-fast-forward|cannot lock ref|failed to update ref|stale info", low):
             raise _PushRejected
         if any(s in low for s in ("authentication failed", "could not read username", "permission denied",
@@ -206,21 +222,30 @@ class SharedList:
 
     def remove(self, email: str) -> tuple[bool, SharedPeople]:
         """Delete one person from the newest version and push. Returns (were they in it, the list now)."""
+        return self._change(lambda raw: without_person(raw, email), COMMIT_MESSAGE)
+
+    def add(self, email: str, first_name: str = "", last_name: str = "") -> tuple[bool, SharedPeople]:
+        """Add one person to the newest version and push. Returns (were they new, the list now)."""
+        if not is_valid_email(email):
+            raise SharedListError("That isn't a valid email address.")
+        return self._change(lambda raw: with_person(raw, email, first_name, last_name), ADD_MESSAGE)
+
+    def _change(self, edit: Callable[[bytes], bytes | None], message: str) -> tuple[bool, SharedPeople]:
         for _ in range(PUSH_ATTEMPTS):
             with tempfile.TemporaryDirectory(prefix="email-sender-", ignore_cleanup_errors=True) as tmp:
                 folder = os.path.join(tmp, "repo")
                 mode, raw = self._download(folder)
-                new_raw = without_person(raw, email)
+                new_raw = edit(raw)
                 if new_raw is None:
                     return False, parse_people(raw)
                 try:
-                    self._push(folder, mode, new_raw)
+                    self._push(folder, mode, new_raw, message)
                 except _PushRejected:
                     continue
                 return True, parse_people(new_raw)
-        raise SharedListError("The shared list kept changing while deleting. Try again in a moment.")
+        raise SharedListError("The shared list kept changing at the same time. Try again in a moment.")
 
-    def _push(self, folder: str, mode: str, content: bytes) -> None:
+    def _push(self, folder: str, mode: str, content: bytes, message: str) -> None:
         def git(*args: str, data: bytes | None = None) -> str:
             return self._run(list(args), cwd=folder, data=data).decode("utf-8").strip()
 
@@ -229,7 +254,7 @@ class SharedList:
         git("read-tree", "HEAD")
         git("update-index", "--cacheinfo", f"{mode},{blob},{path}")
         tree = git("write-tree", "--missing-ok")  # the other files' contents were never downloaded
-        commit = git("commit-tree", tree, "-p", "HEAD", "-m", COMMIT_MESSAGE)
+        commit = git("commit-tree", tree, "-p", "HEAD", "-m", message)
         changed = git("diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--name-status", "HEAD", commit)
         if changed.strip("\0").split("\0") != ["M", path]:
             raise SharedListError("Stopped before changing the shared list: more than the subscriber file would change.")

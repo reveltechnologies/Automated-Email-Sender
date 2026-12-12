@@ -65,6 +65,7 @@
         <span class="muted small" id="g-counts"></span>
         <span class="spacer"></span>
         <button class="btn small" type="button" id="g-pull">Refresh</button>
+        <button class="btn small" type="button" id="g-add">+ Add to team's list</button>
       </div>
       <div class="error-box" id="g-error" hidden></div>
       <div class="card flush table-wrap shared">
@@ -74,8 +75,8 @@
         </table>
         <div class="empty" id="g-empty" hidden></div>
       </div>
-      <p class="hint list-hint">Loaded from GitHub when you open this page and again before every send. To add or correct
-        someone, change the file on GitHub. In <b>Compose &amp; send</b> these people are the group <i>newsletter</i>.</p>
+      <p class="hint list-hint">Loaded from GitHub when you open this page and again before every send. Adding or
+        unsubscribing someone here updates the file on GitHub. To correct a name, change the file there. In <b>Compose &amp; send</b> these people are the group <i>newsletter</i>.</p>
     </div>
     <div class="list-head">
       <h2>Your own list</h2>
@@ -286,6 +287,21 @@
     <button class="btn" type="button" id="imp-cancel">Cancel</button>
     <button class="btn primary" type="button" id="imp-ok" disabled>Import</button>
   </div>
+</dialog>
+
+<dialog class="dialog" id="add" aria-labelledby="add-title">
+  <form method="dialog" id="add-form" novalidate>
+    <h2 id="add-title">Add to the team's list</h2>
+    <p id="add-msg"></p>
+    <label class="field"><span>Email address</span><input type="email" id="add-email" autocomplete="off"></label>
+    <label class="field"><span>First name (optional)</span><input type="text" id="add-first" autocomplete="off"></label>
+    <label class="field"><span>Last name (optional)</span><input type="text" id="add-last" autocomplete="off"></label>
+    <div class="error-box" id="add-error" hidden></div>
+    <div class="dialog-actions">
+      <button class="btn" type="button" id="add-cancel">Cancel</button>
+      <button class="btn primary" type="submit" id="add-ok">Add</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog class="dialog" id="dlg" aria-labelledby="dlg-title">

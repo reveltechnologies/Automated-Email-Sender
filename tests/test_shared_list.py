@@ -1,12 +1,13 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
 from email_sender.config import SharedSettings
-from email_sender.shared_list import (COMMIT_MESSAGE, SharedList, SharedListError, SharedPerson, parse_people,
-                                      without_person)
+from email_sender.shared_list import (ADD_MESSAGE, COMMIT_MESSAGE, SharedList, SharedListError, SharedPerson, parse_people,
+                                      with_person, without_person)
 
 from .fake_remote import LIST_FILE, PEOPLE, SECRET_FILE, FakeRemoteTestCase, as_file
 
@@ -53,6 +54,19 @@ class FileTests(unittest.TestCase):
         self.assertIsNone(without_person(as_file(PEOPLE), "an@example.com"))
 
 
+    def test_adding_keeps_everything_else_byte_for_byte(self):
+        day = date(2026, 12, 12)
+        new = {"first_name": "Çağ", "last_name": "Su", "email": "new@example.com", "subscription_date": "2026-12-12"}
+        for newline in ("\r\n", "\n"):
+            raw = as_file(PEOPLE, newline)
+            added = with_person(raw, " New@Example.com", "Çağ", " Su\r\n", day)
+            self.assertEqual(added, as_file([*PEOPLE, new], newline))
+            self.assertEqual(without_person(added, "new@example.com"), raw)  # adding and removing leaves no trace
+        self.assertEqual(with_person(as_file([]), "new@example.com", day=day),
+                         as_file([{"email": "new@example.com", "subscription_date": "2026-12-12"}]))
+        self.assertIsNone(with_person(as_file(PEOPLE), "BO@example.com"))
+
+
 class RepositoryTests(FakeRemoteTestCase):
     def setUp(self):
         super().setUp()
@@ -91,6 +105,20 @@ class RepositoryTests(FakeRemoteTestCase):
         message = self.git("log", "-1", "--format=%B", "main", cwd=self.remote).decode().strip()
         self.assertEqual(message, COMMIT_MESSAGE)
         self.assertEqual(list(self.downloads.iterdir()), [])
+
+    def test_add_changes_only_that_file_and_ignores_people_already_there(self):
+        before = self.commit_count()
+        added, now = self.shared.add("new@example.com", "New", "Person")
+        self.assertTrue(added)
+        self.assertEqual(now.people[-1].name, "New Person")
+        self.assertTrue(self.remote_file().startswith(as_file(PEOPLE)[:-12]))
+        changed = self.git("diff", "--name-only", "main~1", "main", cwd=self.remote).decode().split()
+        self.assertEqual(changed, [LIST_FILE])
+        self.assertEqual(self.git("log", "-1", "--format=%B", "main", cwd=self.remote).decode().strip(), ADD_MESSAGE)
+        self.assertFalse(self.shared.add("NEW@example.com")[0])
+        self.assertEqual(self.commit_count(), before + 1)
+        with self.assertRaises(SharedListError):
+            self.shared.add("not an address")
 
     def test_removing_someone_who_is_not_there_changes_nothing(self):
         before = self.commit_count()

@@ -297,6 +297,29 @@ class App:
         return {"complete": not problems, "done": done, "problems": problems, "shared": self.shared_view(),
                 "inbox": self.inbox_view()}
 
+    def add_shared(self, body: dict) -> dict:
+        """Add someone to the shared list on GitHub. ``move`` also takes them off the local list afterwards."""
+        email = split_address(" ".join(self._text(body, "email").split()))[1]
+        if not email:
+            raise StoreError("Enter a valid email address.")
+        with self.job_start_lock:
+            settings = load_shared_settings(self.env_file)
+            if settings is None:
+                raise StoreError("No shared list is set up (SUBSCRIBERS_REPO in .env).")
+            if self.blocklist.matching([email]) and body.get("allow") is not True:
+                raise StoreError(f"{email} unsubscribed earlier.", status=409, details=[{"unsubscribed": True}])
+            added, people = SharedList(settings).add(email, self._text(body, "first_name"), self._text(body, "last_name"))
+            self._set_shared(settings, people)
+            if body.get("allow") is True:
+                self.blocklist.remove(email)
+            message = f"{email} was added to the team's list on GitHub." if added else f"{email} is already on the team's list."
+            if body.get("move") is True:
+                try:
+                    self.table.forget(email)
+                except (StoreError, OSError, ValueError) as exc:
+                    message += f" They are still on your own list too: {exc}"
+        return {"added": added, "message": message, "shared": self.shared_view(), "inbox": self.inbox_view()}
+
     def allow_again(self, body: dict) -> dict:
         """Undo the block (they signed up again), or dismiss a message that wasn't an unsubscribe request."""
         email = split_address(" ".join(self._text(body, "email").split()))[1]
@@ -646,6 +669,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                body.get("version")),
             ("GET", "/api/tags"): app.tags,
             ("POST", "/api/shared/pull"): app.pull_shared,
+            ("POST", "/api/shared/add"): lambda: app.add_shared(body),
             ("POST", "/api/inbox/check"): app.check_inbox,
             ("POST", "/api/unsubscribe"): lambda: app.unsubscribe(body),
             ("POST", "/api/unsubscribe/undo"): lambda: app.allow_again(body),

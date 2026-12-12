@@ -229,6 +229,9 @@
       tr.append(el("td", {}, input));
     }
     tr.append(el("td", { class: "act" }, el("button", {
+      type: "button", class: "btn small to-team", "data-action": "to-team", title: "Move this person to the team's list on GitHub",
+      "aria-label": `Move row ${index + 1} to the team's list`, text: "To team's list",
+    }), el("button", {
       type: "button", class: "icon-btn", "data-action": "delete", title: "Remove from the list",
       "aria-label": `Remove row ${index + 1}`, text: "✕",
     })));
@@ -341,6 +344,14 @@
       markRecipientsDirty();
     });
     body.addEventListener("click", async (event) => {
+      const move = event.target.closest("button[data-action='to-team']");
+      if (move) {
+        const row = rec.rows[Number(move.closest("tr").dataset.index)];
+        const [first, ...rest] = (row[col("name")] || "").trim().split(/\s+/);
+        if (!isSendable(row)) { toast("This person doesn't get emails (see their status), so they can't be moved to the team's list.", "error"); return; }
+        openAddShared({ email: row[col("email")].trim(), first, last: rest.join(" "), move: true });
+        return;
+      }
       const button = event.target.closest("button[data-action='delete']");
       if (!button) return;
       const index = Number(button.closest("tr").dataset.index);
@@ -407,6 +418,7 @@
 
   function renderShared() {
     $("g-wrap").hidden = !shared.enabled;
+    $("r-table").classList.toggle("team", shared.enabled);
     if (!shared.enabled) return;
     const query = $("r-search").value.trim().toLowerCase();
     const people = shared.people.filter((p) => !query || `${p.email} ${p.name}`.toLowerCase().includes(query));
@@ -552,6 +564,53 @@
     schedulePreview(0);
   }
 
+  // Add someone to the team's list, either typed in or moved from your own list.
+  let addMove = false;
+
+  async function openAddShared({ email = "", first = "", last = "", move = false } = {}) {
+    if (move && !(await listIsSaved())) return;
+    addMove = move;
+    $("add-msg").textContent = move
+      ? "They are added to the team's list on GitHub and removed from your own list. Tags aren't kept there."
+      : "They are added to the file on GitHub, where your whole team can see them. Only add people who signed up.";
+    $("add-email").value = email;
+    $("add-email").readOnly = move;
+    $("add-first").value = first;
+    $("add-last").value = last;
+    $("add-error").hidden = true;
+    $("add").showModal();
+    $(move ? "add-ok" : "add-email").focus();
+  }
+
+  async function submitAddShared(allow = false) {
+    if ($("add-ok").dataset.label) return;
+    const email = $("add-email").value.trim();
+    const fail = (message) => { $("add-error").textContent = message; $("add-error").hidden = false; };
+    if (!EMAIL_RE.test(email.toLowerCase())) { fail("Enter a valid email address."); return; }
+    $("add-error").hidden = true;
+    let blocked = false;
+    setBusy($("add-ok"), true, "Adding…");
+    try {
+      const d = await api("POST", "/api/shared/add", { email, first_name: $("add-first").value, last_name: $("add-last").value, move: addMove, allow });
+      $("add").close();
+      shared = d.shared;
+      inbox = d.inbox;
+      renderShared();
+      renderInbox();
+      toast(d.message, d.added ? "ok" : "warn");
+      if (addMove) await loadRecipients();
+      loadTags().catch(() => {});
+      schedulePreview(0);
+    } catch (err) {
+      blocked = Boolean(err.details?.[0]?.unsubscribed);
+      if (!blocked) fail(err.message);
+    } finally {
+      setBusy($("add-ok"), false);
+    }
+    if (blocked && await ask({ title: "They unsubscribed earlier", confirm: "Add and allow emails", danger: true,
+      message: `${email} asked not to get emails. Only add them if they signed up again themselves.` })) await submitAddShared(true);
+  }
+
   async function unsubscribe(email) {
     if (!(await listIsSaved())) return;
     const who = email || await ask({ title: "Who wants to unsubscribe?",
@@ -597,6 +656,12 @@
 
   function wireShared() {
     $("g-pull").addEventListener("click", pullShared);
+    $("g-add").addEventListener("click", () => openAddShared());
+    $("add-cancel").addEventListener("click", () => $("add").close());
+    $("add-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      submitAddShared().catch((err) => toast(err.message, "error"));
+    });
     $("u-check").addEventListener("click", checkInbox);
     $("u-all").addEventListener("click", () => deleteAllRequests().catch((err) => toast(err.message, "error")));
     $("u-table").addEventListener("click", (event) => {

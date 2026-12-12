@@ -59,7 +59,9 @@ Only `email` is required.
 - The list is loaded when you open the page and **again right before every send**. If it can't be loaded, nothing is sent.
 - If it changed since your preview so that the number of people is different, the send stops and the page shows the new numbers.
 - These people are the group **newsletter** in *Compose & send*. **Everyone** means the shared list and your own list together. Someone on both gets one email.
-- The shared list is read-only on the page, apart from **Unsubscribe**. To add or correct someone, edit the file on GitHub.
+- **+ Add to team's list** adds someone to the file on GitHub, with today's date. **To team's list** next to a person in your own list moves them there. Their tags aren't kept.
+- If someone unsubscribed earlier, the page asks before adding them again. Only do that if they signed up again themselves.
+- To correct a name, edit the file on GitHub and click **Refresh**.
 - The command line (`--send`) uses only the CSV you give it, not the shared list. It does respect the do-not-email list.
 
 ### When someone unsubscribes

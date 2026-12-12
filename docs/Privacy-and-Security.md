@@ -65,7 +65,7 @@ With `IMAP_HOST` set, the tool looks for unsubscribe requests in the mailbox it 
 ## The shared list's repository
 
 - The tool downloads only the subscriber file, never the contents of other files in that repository, and deletes the download straight away. The list itself is only kept in memory.
-- The only change it ever pushes is removing one person from that file. It checks this before pushing, and never force-pushes.
+- The only changes it ever pushes are adding or removing one person in that file, when you click the button. It checks this before pushing, and never force-pushes.
 - Repository access is all or nothing: everyone who can read the subscriber list can read everything else in that repository. Keep the list in a repository of its own, without passwords or signing keys. Do this before running the tool anywhere other than your own computer.
 
 ## Reporting a vulnerability
