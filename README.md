@@ -63,7 +63,7 @@ Without installing, you can run `python -m email_sender ...` with `PYTHONPATH=sr
 | `.env` | Sender address and SMTP login. See [`.env.example`](.env.example). |
 | `state/sent_log.csv` | A record of who already received each campaign. If a run stops partway, run the same command again and it continues with the people who haven't been emailed yet. |
 
-Every email gets an unsubscribe footer and a `List-Unsubscribe` header automatically.
+Every email gets an Unsubscribe button and a `List-Unsubscribe` header automatically. With the small [online page](docs/Unsubscribe-Page.md) set up, people unsubscribe in two clicks and are deleted from the lists automatically.
 
 Full guide: [docs/Usage.md](docs/Usage.md). Data and security rules: [docs/Privacy-and-Security.md](docs/Privacy-and-Security.md).
 

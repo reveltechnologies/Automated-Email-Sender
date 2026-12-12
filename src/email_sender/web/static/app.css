@@ -147,6 +147,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 13.5px;
   background: var(--danger-soft); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
 }
+.note.ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
 .note.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 .error-box ul { margin: 6px 0 0; padding-left: 18px; }
 .error-box .btn { margin-top: 8px; }

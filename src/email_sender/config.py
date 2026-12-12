@@ -11,6 +11,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .recipients import is_valid_email
 
@@ -28,6 +29,8 @@ KEYS = (
     "SUBSCRIBERS_REPO",
     "SUBSCRIBERS_FILE",
     "SUBSCRIBERS_BRANCH",
+    "UNSUBSCRIBE_URL",
+    "UNSUBSCRIBE_SECRET",
 )
 SECURITY_MODES = ("starttls", "ssl")
 DEFAULT_PORTS = {"starttls": 587, "ssl": 465}
@@ -36,6 +39,14 @@ DEFAULT_SUBSCRIBERS_FILE = "Automated-Email-Sender/email-newsletter-subscribers.
 
 class ConfigError(Exception):
     """Raised when required settings are missing or invalid."""
+
+
+@dataclass(frozen=True)
+class UnsubscribePage:
+    """The online page behind the Unsubscribe button."""
+
+    url: str
+    secret: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -49,6 +60,7 @@ class Settings:
     smtp_security: str
     smtp_username: str
     smtp_password: str = field(repr=False)
+    unsubscribe_page: UnsubscribePage | None = None
 
     @property
     def display_name(self) -> str:
@@ -131,6 +143,34 @@ def load_inbox_settings(env_file: Path | None = Path(".env")) -> InboxSettings |
     return InboxSettings(host, settings.smtp_username, settings.smtp_password, settings.unsubscribe_email)
 
 
+def load_unsubscribe_secret(env_file: Path | None = Path(".env")) -> str:
+    secret = _read_values(env_file).get("UNSUBSCRIBE_SECRET", "").strip()
+    if secret and len(secret) < 32:
+        raise ConfigError("UNSUBSCRIBE_SECRET is too short. Remove the line and run  python -m email_sender unsubscribe-key")
+    return secret
+
+
+def load_unsubscribe_page(env_file: Path | None = Path(".env")) -> UnsubscribePage | None:
+    """The online unsubscribe page, or None if UNSUBSCRIBE_URL isn't set."""
+    url = _read_values(env_file).get("UNSUBSCRIBE_URL", "").strip().rstrip("/")
+    if not url:
+        return None
+    bad = ConfigError("UNSUBSCRIBE_URL must be the address of your unsubscribe page and nothing more, "
+                      "such as https://unsubscribe.your-name.workers.dev")
+    try:
+        parts = urlsplit(url)
+        host, _ = parts.hostname or "", parts.port
+    except ValueError:
+        raise bad from None
+    if url != f"{parts.scheme}://{parts.netloc}" or not re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", parts.netloc) \
+            or not (parts.scheme == "https" or (parts.scheme == "http" and host == "127.0.0.1")):
+        raise bad
+    secret = load_unsubscribe_secret(env_file)
+    if not secret:
+        raise ConfigError("UNSUBSCRIBE_URL is set but UNSUBSCRIBE_SECRET isn't. Run  python -m email_sender unsubscribe-key")
+    return UnsubscribePage(url, secret)
+
+
 def load_settings(env_file: Path | None = Path(".env"), *, require_smtp: bool = True) -> Settings:
     """Load settings. With ``require_smtp=False`` (previews) no login details are needed."""
     values = _read_values(env_file)
@@ -173,4 +213,5 @@ def load_settings(env_file: Path | None = Path(".env"), *, require_smtp: bool = 
         smtp_security=security,
         smtp_username=get("SMTP_USERNAME"),
         smtp_password=values.get("SMTP_PASSWORD", ""),
+        unsubscribe_page=load_unsubscribe_page(env_file),
     )

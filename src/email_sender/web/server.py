@@ -17,7 +17,7 @@ import sys
 import threading
 import traceback
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,7 +27,8 @@ from .. import __version__
 from ..blocklist import FILE_NAME as BLOCKLIST_NAME
 from ..blocklist import DoNotEmail
 from ..campaign import Plan, build_messages, build_test_message, plan_campaign, sample_recipient
-from ..config import ConfigError, SharedSettings, load_inbox_settings, load_settings, load_shared_settings
+from ..config import (ConfigError, SharedSettings, load_inbox_settings, load_settings, load_shared_settings,
+                      load_unsubscribe_page)
 from ..importer import (MAX_SOURCE_LENGTH, ImportFileError, Mapping, apply_import, decode_upload, guess_mapping,
                         parse_tags, plan_import, read_table, split_address)
 from ..inbox import InboxError, Request, check_requests
@@ -35,6 +36,7 @@ from ..recipients import Recipient, RecipientError, is_valid_email
 from ..sender import SendLog, build_message, open_smtp, send_all, send_test
 from ..shared_list import SHARED_TAG, SharedList, SharedListError, SharedPeople
 from ..templates import TemplateError, compose_template_text, parse_template, render
+from ..unsubscribe_page import PageError, fetch_used_codes, used_by
 from .store import RecipientTable, StoreError, TemplateStore
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -104,6 +106,14 @@ class Job:
             self.state, self.message = state, message
 
 
+def _later_day(signed_up: str, when: float) -> bool:
+    """Whether a sign-up date is after the day of ``when``: they unsubscribed first and then signed up again."""
+    try:
+        return date.fromisoformat(signed_up) > date.fromtimestamp(when)
+    except ValueError:
+        return False
+
+
 class App:
     def __init__(self, *, recipients_path: Path, templates_dir: Path, env_file: Path, log_path: Path,
                  delay: float = 1.0):
@@ -123,6 +133,12 @@ class App:
         self.requests: list[Request] = []  # unsubscribe requests found in the mailbox
         self.inbox_error = ""
         self.inbox_checked: str | None = None
+        self.used_codes: dict[str, float] = {}  # from the online unsubscribe page: code -> when
+        self.page_error = ""
+        self.page_checked: str | None = None
+        self.page_deleted = 0  # people deleted since this program started
+        self.page_waiting = 0  # blocked, but their details are not deleted yet
+        self.page_problems: list[str] = []
         self.open_inbox = None  # tests swap this for a fake mailbox
         self.connect = open_smtp  # tests swap this for a fake server
 
@@ -230,8 +246,50 @@ class App:
         self.inbox_error = ""
         self.inbox_checked = datetime.now().astimezone().isoformat(timespec="seconds")
 
+    def _check_page(self, *, delete: bool) -> None:
+        """Ask the online page, if there is one, who used their Unsubscribe button. Raises if it can't be
+        reached, or if the shared list isn't loaded.
+
+        They are blocked at once. With ``delete`` their details are deleted too;
+        if that fails they stay blocked, and the next check tries again.
+        The caller holds job_start_lock.
+        """
+        page = load_unsubscribe_page(self.env_file)
+        if page is None:
+            return
+        try:
+            self.used_codes = fetch_used_codes(page)
+        except PageError as exc:
+            self.page_error = str(exc)
+            raise
+        self.page_error = ""
+        self.page_checked = datetime.now().astimezone().isoformat(timespec="seconds")
+
+        # Without the shared list's sign-up dates, someone who signed up again could be deleted by mistake.
+        shared = self._shared_people()
+        signed_up = {p.email: p.signed_up for p in shared.people} if shared else {}
+        gone = {email for email, when in used_by(page, self.used_codes, self._known_addresses()).items()
+                if when > self.blocklist.allowed_at(email) and not _later_day(signed_up.get(email, ""), when)}
+        for email in gone:
+            self.blocklist.add(email)
+        self.page_waiting, self.page_problems = len(gone), []
+        if gone and delete:
+            _, self.page_problems = self._delete_details(gone)
+            if not self.page_problems:
+                self.page_deleted += len(gone)
+                self.page_waiting = 0
+
+    def page_view(self) -> dict:
+        view = {"enabled": True, "error": self.page_error, "checked_at": self.page_checked, "deleted": self.page_deleted,
+                "waiting": self.page_waiting, "problems": self.page_problems}
+        try:
+            return {**view, "enabled": load_unsubscribe_page(self.env_file) is not None}
+        except ConfigError as exc:
+            return {**view, "error": str(exc)}
+
     def inbox_view(self) -> dict:
-        view = {"enabled": True, "error": "", "warning": "", "checked_at": self.inbox_checked, "requests": []}
+        view = {"enabled": True, "error": "", "warning": "", "checked_at": self.inbox_checked, "requests": [],
+                "page": self.page_view()}
         try:
             settings = load_inbox_settings(self.env_file)
         except ConfigError as exc:
@@ -251,11 +309,17 @@ class App:
                     for r in still_open]
         return {**view, "error": self.inbox_error, "warning": warning, "requests": requests}
 
-    def check_inbox(self) -> dict:
+    def check_inbox(self, body: dict) -> dict:
+        """Check the mailbox and the online page. ``delete: false`` only blocks, for when the own list has unsaved edits."""
         try:
             self._check_inbox()
         except (ConfigError, InboxError):
             pass  # the view carries the error
+        try:
+            with self.job_start_lock:
+                self._check_page(delete=body.get("delete") is not False and self.job.state != "running")
+        except (ConfigError, PageError, SharedListError):
+            pass  # same
         return {**self.inbox_view(), "shared": self.shared_view()}
 
     def unsubscribe(self, body: dict) -> dict:
@@ -267,8 +331,6 @@ class App:
         email = split_address(" ".join(self._text(body, "email").split()))[1]
         if not email:
             raise StoreError("Enter the email address of the person who wants to unsubscribe.")
-        done: list[str] = []
-        problems: list[str] = []
         with self.job_start_lock:
             if self.job.state == "running":
                 raise StoreError("A send is in progress. Stop it or wait until it's finished, then try again.", status=409)
@@ -276,26 +338,35 @@ class App:
                 self.blocklist.add(email)
             except OSError as exc:
                 raise StoreError(f"Nothing was changed: the do-not-email list couldn't be saved ({exc}).") from None
-            done.append("They won't get any more emails from this tool.")
+            done, problems = self._delete_details({email})
+        return {"complete": not problems, "done": ["They won't get any more emails from this tool.", *done],
+                "problems": problems, "shared": self.shared_view(), "inbox": self.inbox_view()}
 
+    def _delete_details(self, emails: set[str]) -> tuple[list[str], list[str]]:
+        """Delete people everywhere this tool keeps them. Returns (what was done, what went wrong).
+
+        The caller has blocked them and holds job_start_lock, with no send running.
+        """
+        done: list[str] = []
+        problems: list[str] = []
+        try:
+            settings = load_shared_settings(self.env_file)
+            if settings is not None:
+                found, people = SharedList(settings).remove(*sorted(emails))
+                self._set_shared(settings, people)
+                done.append("Deleted from the shared list on GitHub." if found else "They weren't on the shared list.")
+        except (ConfigError, SharedListError) as exc:
+            problems.append(f"Not deleted from the shared list: {exc}")
+
+        for label, forget in (("your own list", self.table.forget), ("the sending history", self.log.forget)):
             try:
-                settings = load_shared_settings(self.env_file)
-                if settings is not None:
-                    found, people = SharedList(settings).remove(email)
-                    self._set_shared(settings, people)
-                    done.append("Deleted from the shared list on GitHub." if found else "They weren't on the shared list.")
-            except (ConfigError, SharedListError) as exc:
-                problems.append(f"Not deleted from the shared list: {exc}")
-
-            for label, forget in (("your own list", self.table.forget), ("the sending history", self.log.forget)):
-                try:
-                    if forget(email):
-                        done.append(f"Deleted from {label}.")
-                except (StoreError, OSError, ValueError) as exc:
-                    problems.append(f"Not deleted from {label}: {exc}")
+                if any([forget(email) for email in emails]):
+                    done.append(f"Deleted from {label}.")
+            except (StoreError, OSError, ValueError) as exc:
+                problems.append(f"Not deleted from {label}: {exc}")
+        for email in emails:
             self.job.forget(email)
-        return {"complete": not problems, "done": done, "problems": problems, "shared": self.shared_view(),
-                "inbox": self.inbox_view()}
+        return done, problems
 
     def add_shared(self, body: dict) -> dict:
         """Add someone to the shared list on GitHub. ``move`` also takes them off the local list afterwards."""
@@ -306,7 +377,9 @@ class App:
             settings = load_shared_settings(self.env_file)
             if settings is None:
                 raise StoreError("No shared list is set up (SUBSCRIBERS_REPO in .env).")
-            if self.blocklist.matching([email]) and body.get("allow") is not True:
+            page = load_unsubscribe_page(self.env_file)
+            asked = used_by(page, self.used_codes, [email]).get(email, 0) if page else 0
+            if body.get("allow") is not True and (self.blocklist.matching([email]) or asked > self.blocklist.allowed_at(email)):
                 raise StoreError(f"{email} unsubscribed earlier.", status=409, details=[{"unsubscribed": True}])
             added, people = SharedList(settings).add(email, self._text(body, "first_name"), self._text(body, "last_name"))
             self._set_shared(settings, people)
@@ -349,8 +422,12 @@ class App:
             inbox_enabled = load_inbox_settings(self.env_file) is not None
         except ConfigError:
             inbox_enabled = True  # same for the unsubscribe requests section
+        try:
+            page_enabled = load_unsubscribe_page(self.env_file) is not None
+        except ConfigError:
+            page_enabled = True
         return {
-            "shared_enabled": shared_enabled, "inbox_enabled": inbox_enabled,
+            "shared_enabled": shared_enabled, "inbox_enabled": inbox_enabled, "page_enabled": page_enabled,
             "version": __version__, "sender": sender, "config_error": config_error,
             "smtp_ready": smtp_error is None, "smtp_error": smtp_error,
             "paths": {"recipients": str(self.recipients_path.resolve()),
@@ -436,6 +513,7 @@ class App:
             settings = load_settings(self.env_file, require_smtp=True)
             self._pull_shared()  # always send from the newest list, or not at all
             self._check_inbox()  # and never to someone who asked to unsubscribe a minute ago
+            self._check_page(delete=False)  # only blocks; the list must not change under the preview
             plan = self._plan(body, name)
             if not plan.pending:
                 raise StoreError("Everyone in this group has already received this campaign.")
@@ -642,7 +720,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(exc.status, str(exc), exc.details)
         except (ConfigError, RecipientError, TemplateError, ImportFileError) as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
-        except (SharedListError, InboxError) as exc:
+        except (SharedListError, InboxError, PageError) as exc:
             self._error(HTTPStatus.BAD_GATEWAY, str(exc))
         except smtplib.SMTPAuthenticationError:
             self._error(HTTPStatus.BAD_GATEWAY, AUTH_HINT)
@@ -670,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
             ("GET", "/api/tags"): app.tags,
             ("POST", "/api/shared/pull"): app.pull_shared,
             ("POST", "/api/shared/add"): lambda: app.add_shared(body),
-            ("POST", "/api/inbox/check"): app.check_inbox,
+            ("POST", "/api/inbox/check"): lambda: app.check_inbox(body),
             ("POST", "/api/unsubscribe"): lambda: app.unsubscribe(body),
             ("POST", "/api/unsubscribe/undo"): lambda: app.allow_again(body),
             ("POST", "/api/import/preview"): lambda: app.import_preview(body),

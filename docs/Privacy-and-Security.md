@@ -6,7 +6,7 @@ This tool handles people's personal data (names and email addresses) and an emai
 
 | File | Why | Protected by |
 | --- | --- | --- |
-| `.env` | SMTP password | `.gitignore` |
+| `.env` | SMTP password, and the secret behind the unsubscribe links | `.gitignore` |
 | `data/*.csv` (except the example) | Subscriber names and addresses | `.gitignore` |
 | `state/` | Delivery log containing addresses, and the do-not-email list | `.gitignore` |
 
@@ -35,11 +35,20 @@ Use only made-up `@example.com` addresses in tests, examples, issues and pull re
 
 Only email people who **signed up** to test or to receive updates. Laws such as GDPR (EU/UK) and CAN-SPAM (US) require consent and a working way to opt out:
 
-- Every email includes an unsubscribe footer and a `List-Unsubscribe` header pointing to `UNSUBSCRIBE_EMAIL`. Someone must read that inbox.
-- When someone unsubscribes, use **Unsubscribe…** on the web page before the next mailing. It deletes their details, as described below.
+- Every email includes an unsubscribe footer and a `List-Unsubscribe` header. They point to the [online page](Unsubscribe-Page) if it's set up, and to `UNSUBSCRIBE_EMAIL`. Someone must read that inbox.
+- When someone asks to unsubscribe without using the button, use **Unsubscribe…** on the web page before the next mailing. It deletes their details, as described below.
 - Keep a note of when and how each person signed up. **Import…** on the web page does this for you: it fills the `signed_up` and `source` columns. If your form asks for consent, pick that question in the import window so people who didn't agree are skipped.
 - Importing never re-subscribes anyone whose status is `unsubscribed`, `bounced` or anything else that blocks them.
 - The import file stays on your computer. The page reads it and passes it to the local server only.
+
+## The online unsubscribe page
+
+Only this small page is on the internet. The email sender itself, the lists and the passwords stay on your computer.
+
+- The page stores codes and times, never names or addresses. Cloudflare does see the IP address of people who open the page, like any web host.
+- Someone who breaks into the Cloudflare account could block real unsubscribes or send visitors somewhere else, but finds no personal data there. Turn on two-factor login for that account.
+- A link's code can't be guessed, and it's only in that person's email. That's why using it deletes them without a click from you. If they forward the email, whoever gets it could unsubscribe them.
+- With `READ_KEY`, someone could read the codes but not tell whose they are. `UNSUBSCRIBE_SECRET` can make anyone's link, so it stays in `.env`.
 
 ## Reading the mailbox
 
@@ -47,7 +56,7 @@ With `IMAP_HOST` set, the tool looks for unsubscribe requests in the mailbox it 
 
 - The mailbox is opened **read-only**. Nothing is marked as read, moved or deleted.
 - It opens only replies and unsubscribe messages from people on your lists. For other messages with "unsubscribe" in the subject it reads just the sender and subject. Nothing from the mailbox is saved on disk.
-- A sender address can be faked, so an email alone never deletes anyone. It can only stop emails to them, which you can undo. Deleting always takes a click.
+- A sender address can be faked, so an email alone never deletes anyone. It can only stop emails to them, which you can undo. Deleting after an email always takes a click.
 
 ## What "unsubscribe and delete" removes, and what it doesn't
 
@@ -65,7 +74,7 @@ With `IMAP_HOST` set, the tool looks for unsubscribe requests in the mailbox it 
 ## The shared list's repository
 
 - The tool downloads only the subscriber file, never the contents of other files in that repository, and deletes the download straight away. The list itself is only kept in memory.
-- The only changes it ever pushes are adding or removing one person in that file, when you click the button. It checks this before pushing, and never force-pushes.
+- The only changes it ever pushes are adding or removing people in that file: when you click the button here, or when they used the Unsubscribe button in an email. It checks this before pushing, and never force-pushes.
 - Repository access is all or nothing: everyone who can read the subscriber list can read everything else in that repository. Keep the list in a repository of its own, without passwords or signing keys. Do this before running the tool anywhere other than your own computer.
 
 ## Reporting a vulnerability

@@ -461,17 +461,19 @@
     schedulePreview(0);
   }
 
-  // Unsubscribe requests found in the mailbox. Clear ones are blocked by the server straight away;
-  // deleting someone's details is always a click here.
+  // People who used the Unsubscribe button (the online page) are blocked and deleted by the server on every check.
+  // Requests found in the mailbox are blocked straight away if they are clear; deleting those is always a click here.
   const CHECK_EVERY = 15 * 60 * 1000;
-  let inbox = { enabled: false, error: "", warning: "", checked_at: null, requests: [] };
+  let inbox = { enabled: false, error: "", warning: "", checked_at: null, requests: [], page: { enabled: false, error: "", checked_at: null, deleted: 0, waiting: 0, problems: [] } };
   let deleting = false;
 
+  const checksRequests = () => Boolean(status?.inbox_enabled || status?.page_enabled);
   const clearRequests = () => inbox.requests.filter((r) => r.kind === "clear");
 
   function renderInbox() {
-    $("u-wrap").hidden = !inbox.enabled;
-    if (!inbox.enabled) return;
+    const page = inbox.page;
+    $("u-wrap").hidden = !inbox.enabled && !page.enabled;
+    if ($("u-wrap").hidden) return;
     const button = (action, label, cls = "") => {
       const b = el("button", { type: "button", class: `btn small ${cls}`, "data-action": action, text: label });
       b.disabled = deleting;
@@ -493,8 +495,20 @@
     const n = clearRequests().length;
     $("u-all").hidden = n < 2 || deleting;
     $("u-all").textContent = `Delete all ${n} who clearly asked`;
-    const when = inbox.checked_at ? ` · mailbox checked ${new Date(inbox.checked_at).toLocaleTimeString()}` : "";
-    $("u-status").textContent = `${inbox.requests.length ? `${plural(inbox.requests.length, "request", "requests")} to handle` : inbox.checked_at ? "Nothing to handle" : "Not checked yet"}${when}`;
+    const checked = page.checked_at || inbox.checked_at;
+    const when = checked ? ` · checked ${new Date(checked).toLocaleTimeString()}` : "";
+    $("u-status").textContent = `${inbox.requests.length ? `${plural(inbox.requests.length, "request", "requests")} to handle` : checked ? "Nothing to handle" : "Not checked yet"}${when}`;
+    const people = (n) => plural(n, "person", "people");
+    const news = [
+      page.deleted ? `${people(page.deleted)} used the Unsubscribe button and ${page.deleted === 1 ? "was" : "were"} deleted from all lists.` : "",
+      page.waiting ? `${people(page.waiting)} used the Unsubscribe button and ${page.waiting === 1 ? "gets" : "get"} no more emails. Their details are deleted at the next check${rec.dirty ? ", once your own list is saved" : ""}.` : "",
+      ...page.problems,
+    ].filter(Boolean);
+    $("u-page").hidden = !page.enabled || news.length === 0;
+    $("u-page").textContent = news.join(" ");
+    $("u-page").className = `note ${page.problems.length ? "warn" : "ok"}`;
+    $("u-page-error").hidden = !page.enabled || !page.error;
+    $("u-page-error").textContent = page.error ? `${page.error} Nothing can be sent until it can be checked.` : "";
     $("u-error").hidden = !inbox.error;
     $("u-error").textContent = inbox.error ? `${inbox.error} Nothing can be sent until the mailbox can be checked.` : "";
     $("u-warning").hidden = !inbox.warning;
@@ -503,13 +517,16 @@
 
   async function checkInbox() {
     if (deleting || $("u-check").dataset.label) return;
-    if (!status?.inbox_enabled) { inbox = { ...inbox, enabled: false }; renderInbox(); return; }
+    if (!checksRequests()) { inbox = { ...inbox, enabled: false }; renderInbox(); return; }
+    const deletedBefore = inbox.page.deleted;
     $("u-wrap").hidden = false;
-    $("u-status").textContent = "Reading the mailbox…";
+    $("u-status").textContent = "Checking for unsubscribe requests…";
     setBusy($("u-check"), true, "Checking…");
     try {
-      inbox = await api("POST", "/api/inbox/check", {});
-      shared = inbox.shared; // the check can have blocked people on it
+      // With unsaved edits the server only blocks people, because deleting would change the file under the edits.
+      inbox = await api("POST", "/api/inbox/check", { delete: !rec.dirty });
+      shared = inbox.shared; // the check can have blocked or deleted people on it
+      if (inbox.page.deleted !== deletedBefore && !rec.dirty) await loadRecipients();
     } catch (err) {
       inbox = { ...inbox, enabled: true, error: err.message };
     } finally {
@@ -675,7 +692,7 @@
       const action = { dismiss: () => dismissRequest(email), other: () => unsubscribe(""), unsubscribe: () => unsubscribe(email) }[button.dataset.action];
       action().catch((err) => toast(err.message, "error"));
     });
-    setInterval(() => { if (status?.inbox_enabled && job?.state !== "running") checkInbox(); }, CHECK_EVERY);
+    setInterval(() => { if (checksRequests() && job?.state !== "running") checkInbox(); }, CHECK_EVERY);
     $("r-unsub").addEventListener("click", () => unsubscribe(""));
     $("r-search").addEventListener("input", renderShared);
     $("g-table").addEventListener("click", (event) => {
@@ -1149,7 +1166,7 @@
     } catch (err) {
       toast(err.message, "error");
       // Show the newest list and requests, or why they can't be loaded.
-      if (status?.inbox_enabled) checkInbox();
+      if (checksRequests()) checkInbox();
       else if (shared.enabled && !$("g-pull").disabled) pullShared();
       else schedulePreview(0);
     } finally {

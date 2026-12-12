@@ -2,20 +2,24 @@ import base64
 import http.client
 import json
 import os
+import re
 import tempfile
 import threading
 import time
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
 from email_sender.config import KEYS
 from email_sender.inbox import InboxError
 from email_sender.shared_list import SharedListError
+from email_sender.unsubscribe_page import link_for
 from email_sender.web.server import App, make_server
 
 from .fake_inbox import QUOTED, FakeInbox, mail
-from .fake_remote import LIST_FILE, PEOPLE as SHARED_PEOPLE, FakeRemoteTestCase, as_file
+from .fake_page import click_unsubscribe, start_page
+from .fake_remote import LIST_FILE, SECRET_FILE, PEOPLE as SHARED_PEOPLE, FakeRemoteTestCase, as_file
 from .helpers import FakeSMTP
 
 ENV = (
@@ -532,6 +536,121 @@ class InboxTests(SharedListTests):
         self.env.write_text(ENV, encoding="utf-8")
         self.assertFalse(self.check()["enabled"])
         self.assertFalse(self.request("GET", "/api/status")[1]["inbox_enabled"])
+
+
+class UnsubscribeButtonTests(SharedListTests):
+    """People using the online unsubscribe page. Also runs every shared list test again with the page on."""
+
+    def setUp(self):
+        super().setUp()
+        self.page = start_page(self)
+        self.with_page = (self.env.read_text(encoding="utf-8")
+                          + f"UNSUBSCRIBE_URL={self.page.url}\nUNSUBSCRIBE_SECRET={self.page.secret}\n")
+        self.env.write_text(self.with_page, encoding="utf-8")
+
+    def click(self, *emails):
+        for email in emails:
+            click_unsubscribe(link_for(self.page, email))
+
+    def check(self, **body):
+        status, view = self.post("/api/inbox/check", **body)
+        self.assertEqual(status, 200, view)
+        return view
+
+    def own_list(self):
+        return (self.root / "data" / "recipients.csv").read_text(encoding="utf-8-sig")
+
+    def test_button_in_the_sent_email_deletes_the_person_everywhere(self):
+        self.post("/api/shared/pull")
+        self.send(4)
+        self.wait_for_job()
+        html = next(m for m in self.smtp.sent if "ana@" in m["To"]).get_body(("html",)).get_content()
+        click_unsubscribe(re.search(r'<a href="([^"]+)"[^>]*>Unsubscribe</a>', html)[1])
+        self.click("yi@example.com")
+        before = self.commit_count()
+        view = self.check()
+        self.assertEqual((view["page"]["deleted"], view["page"]["waiting"], view["page"]["problems"], view["page"]["error"]), (2, 0, [], ""))
+        self.assertEqual([p["email"] for p in view["shared"]["people"]], ["bo@example.com"])
+        self.assertEqual(self.remote_file(), as_file(SHARED_PEOPLE[1:2]))
+        self.assertEqual(self.commit_count(), before + 1)  # one change for both
+        self.assertEqual(self.remote_file(SECRET_FILE), b"top-secret\n")
+        for path in [*(self.root / "data").iterdir(), *(self.root / "state").iterdir()]:
+            for email in ("ana@example.com", "yi@example.com"):
+                self.assertNotIn(email, path.read_text(encoding="utf-8-sig").lower(), path.name)
+        self.assertIn("bo@example.com", self.own_list())
+
+        self.assertEqual(self.check()["page"]["deleted"], 2)  # nothing left to do
+        self.assertEqual(self.commit_count(), before + 1)
+        self.teammate_writes(as_file(SHARED_PEOPLE))  # added back by mistake: no email
+        self.assertEqual(self.post("/api/shared/pull")[1]["people"][0]["blocked"], True)
+
+    def test_click_just_before_sending_is_respected_and_deletion_waits(self):
+        self.post("/api/shared/pull")
+        self.click("cy@example.com")
+        before = self.own_list()
+        self.assertEqual(self.send(4)[0], 409)
+        self.assertEqual((self.smtp.sent, self.own_list()), ([], before))
+        self.assertEqual(self.send(3)[0], 200)
+        self.wait_for_job()
+        self.assertNotIn("cy@example.com", " ".join(self.sent_to()))
+        self.assertEqual(self.check()["page"]["deleted"], 1)
+        self.assertNotIn("cy@example.com", self.own_list())
+
+    def test_unsaved_edits_or_a_running_send_only_block(self):
+        self.post("/api/shared/pull")
+        self.click("ana@example.com")
+        before = self.commit_count()
+        self.assertEqual(self.check(delete=False)["page"]["waiting"], 1)
+        self.app.job.state = "running"
+        self.assertEqual(self.check()["page"]["waiting"], 1)
+        self.app.job.state = "idle"
+        self.assertEqual(self.commit_count(), before)
+        self.assertIn("ana@example.com", self.own_list())
+        self.assertEqual(self.preview()["summary"]["to_send"], 3)
+        self.assertEqual((self.check()["page"]["waiting"], self.commit_count()), (0, before + 1))
+
+    def test_nothing_is_sent_when_the_page_cannot_be_reached(self):
+        self.post("/api/shared/pull")
+        self.env.write_text(self.with_page.replace(self.page.url, "http://127.0.0.1:9"), encoding="utf-8")
+        self.assertEqual(self.send(4)[0], 502)
+        self.assertEqual(self.smtp.sent, [])
+        self.assertIn("can't be reached", self.check()["page"]["error"])
+
+    def test_failed_deletion_is_tried_again(self):
+        self.post("/api/shared/pull")
+        self.click("yi@example.com")
+        with mock.patch("email_sender.web.server.SharedList.remove", side_effect=SharedListError("offline")):
+            page = self.check()["page"]
+        self.assertEqual((page["deleted"], page["waiting"]), (0, 1))
+        self.assertIn("offline", page["problems"][0])
+        self.assertEqual(self.preview()["summary"]["to_send"], 3)
+        self.assertEqual((self.check()["page"]["deleted"], self.remote_file()), (1, as_file(SHARED_PEOPLE[:2])))
+
+    def test_people_who_signed_up_again_are_kept(self):
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        people = [{**SHARED_PEOPLE[0], "subscription_date": tomorrow}, *SHARED_PEOPLE[1:]]
+        self.teammate_writes(as_file(people))
+        self.click("ana@example.com", "yi@example.com")
+        self.assertEqual(self.check()["page"]["deleted"], 0)  # the list isn't loaded, so this can't be known yet
+        self.post("/api/shared/pull")
+        self.assertEqual(self.check()["page"]["deleted"], 1)
+        self.assertEqual(self.remote_file(), as_file(people[:2]))
+
+        # Someone this tool didn't know used the button, and is added later.
+        self.click("new@example.com")
+        self.check()
+        self.assertEqual(self.post("/api/shared/add", email="new@example.com")[0], 409)
+        self.assertEqual(self.post("/api/shared/add", email="new@example.com", allow=True)[0], 200)
+        self.assertEqual(self.check()["page"]["deleted"], 1)
+        self.assertIn(b"new@example.com", self.remote_file())
+
+    def test_status_and_bad_settings(self):
+        self.assertTrue(self.request("GET", "/api/status")[1]["page_enabled"])
+        self.env.write_text(ENV + "UNSUBSCRIBE_URL=https://u.example.com\n", encoding="utf-8")
+        self.assertIn("unsubscribe-key", self.check()["page"]["error"])
+        self.env.write_text(ENV, encoding="utf-8")
+        self.assertFalse(self.request("GET", "/api/status")[1]["page_enabled"])
+        self.assertFalse(self.check()["page"]["enabled"])
 
 
 class CliEntryTests(unittest.TestCase):

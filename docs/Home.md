@@ -5,6 +5,7 @@ A command-line tool for emailing our app's testers and subscribers. Each person 
 ## Pages
 
 - [Usage](Usage): settings, the recipient list, templates, and sending.
+- [Unsubscribe Page](Unsubscribe-Page): setting up the online page behind the Unsubscribe button.
 - [Privacy and Security](Privacy-and-Security): handling subscriber data, consent, and reporting vulnerabilities.
 
 ## The usual workflow

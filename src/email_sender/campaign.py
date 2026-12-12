@@ -68,9 +68,11 @@ def sample_recipient(plan: Plan | None, fallback_email: str) -> Recipient:
 
 
 def build_test_message(settings: Settings, template: EmailTemplate, sample: Recipient, to: str) -> EmailMessage:
-    """A copy rendered for ``sample`` but addressed only to ``to``, marked [TEST]."""
+    """A copy rendered for ``sample`` but addressed only to ``to``, marked [TEST].
+
+    Its unsubscribe link belongs to ``to`` too, so trying the button never unsubscribes the sample person.
+    """
     rendered = render(template, sample)
-    msg = build_message(settings, sample, rendered)
-    msg.replace_header("To", to)
+    msg = build_message(settings, Recipient(to), rendered)
     msg.replace_header("Subject", f"[TEST] {rendered.subject}")
     return msg

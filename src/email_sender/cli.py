@@ -16,11 +16,12 @@ from . import __version__
 from .blocklist import FILE_NAME as BLOCKLIST_NAME
 from .blocklist import DoNotEmail
 from .campaign import build_messages, build_test_message, plan_campaign, sample_recipient
-from .config import ConfigError, Settings, load_inbox_settings, load_settings
+from .config import ConfigError, Settings, load_inbox_settings, load_settings, load_unsubscribe_page
 from .inbox import InboxError, check_requests
 from .recipients import Recipient, RecipientError, is_valid_email, load_recipients
 from .sender import SendLog, open_smtp, send_all, send_test
 from .templates import TemplateError, load_template
+from .unsubscribe_page import PageError, fetch_used_codes, key_for_cloudflare, used_by
 
 PREVIEW_LIST_LIMIT = 20
 
@@ -98,6 +99,13 @@ def run(args: argparse.Namespace) -> int:
                 print(f"{request.email} asked to unsubscribe and gets no more emails.")
             else:
                 print(f"please check: a message from {request.email} may be an unsubscribe request.")
+    page = load_unsubscribe_page(args.env_file) if args.send else None
+    if page is not None:
+        known = {r.email for r in load_recipients(args.recipients).recipients}
+        for email, when in used_by(page, fetch_used_codes(page), known).items():
+            if when > blocklist.allowed_at(email) and not blocklist.matching([email]):
+                blocklist.add(email)
+                print(f"{email} unsubscribed with the button and gets no more emails.")
     plan = plan_campaign(args.recipients, set(args.tag), args.campaign or args.template.stem, log, args.limit,
                          blocklist=blocklist)
     for reason in plan.skipped:
@@ -135,19 +143,39 @@ def run(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+def unsubscribe_key(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="email-sender unsubscribe-key",
+        description="Show the READ_KEY for the online unsubscribe page. Paste it into Cloudflare as a secret and nowhere else.")
+    parser.add_argument("--env-file", type=Path, default=Path(".env"), help="settings file (default: .env)")
+    args = parser.parse_args(argv)
+    try:
+        key, created = key_for_cloudflare(args.env_file)
+    except (ConfigError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if created:
+        print(f"Added a new UNSUBSCRIBE_SECRET to {args.env_file}.", file=sys.stderr)
+    print("READ_KEY for Cloudflare:", file=sys.stderr)
+    print(key)  # alone on stdout, so it can be piped to the clipboard
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["ui"]:
         from .web.server import main as ui_main
 
         return ui_main(argv[1:])
+    if argv[:1] == ["unsubscribe-key"]:
+        return unsubscribe_key(argv[1:])
     args = build_parser().parse_args(argv)
     try:
         return run(args)
     except smtplib.SMTPAuthenticationError:
         print("error: the SMTP server rejected the login. Check SMTP_USERNAME and SMTP_PASSWORD "
               "(Gmail and Outlook need an app password, not your normal password).", file=sys.stderr)
-    except (ConfigError, RecipientError, TemplateError, InboxError) as exc:
+    except (ConfigError, RecipientError, TemplateError, InboxError, PageError) as exc:
         print(f"error: {exc}", file=sys.stderr)
     except (smtplib.SMTPException, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

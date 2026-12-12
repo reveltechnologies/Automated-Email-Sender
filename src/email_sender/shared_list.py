@@ -11,7 +11,7 @@ How the repository is treated:
   deleted afterwards. Nothing is checked out and only the subscriber file's
   content is requested, so other files in the repository never reach this
   computer.
-* The only changes ever pushed are adding or removing one person in that one
+* The only changes ever pushed are adding or removing people in that one
   file. The new version is checked before the push, and pushes are never forced, so a
   teammate's change can't be overwritten.
 * Commit messages never contain names or addresses. Old versions stay in the
@@ -36,6 +36,7 @@ from .recipients import Recipient, is_valid_email
 
 SHARED_TAG = "newsletter"  # lets the page and --tag pick just these people
 COMMIT_MESSAGE = "Remove an unsubscribed person from the newsletter list"
+COMMIT_MESSAGE_MANY = "Remove unsubscribed people from the newsletter list"
 ADD_MESSAGE = "Add a person to the newsletter list"
 GIT_TIMEOUT = 60
 PUSH_ATTEMPTS = 3
@@ -111,12 +112,12 @@ def parse_people(raw: bytes) -> SharedPeople:
     return result
 
 
-def without_person(raw: bytes, email: str) -> bytes | None:
-    """The file without ``email``, keeping its layout. None if the person isn't in it."""
-    email = email.strip().lower()
+def without_person(raw: bytes, *emails: str) -> bytes | None:
+    """The file without these people, keeping its layout. None if none of them are in it."""
+    gone = {email.strip().lower() for email in emails}
     data = _parse(raw)
     before = data["subscribers"]
-    keep = [entry for entry in before if _email_of(entry) != email]
+    keep = [entry for entry in before if _email_of(entry) not in gone]
     return None if len(keep) == len(before) else _rewrite(raw, data, keep)
 
 
@@ -220,9 +221,9 @@ class SharedList:
         with tempfile.TemporaryDirectory(prefix="email-sender-", ignore_cleanup_errors=True) as tmp:
             return parse_people(self._download(os.path.join(tmp, "repo"))[1])
 
-    def remove(self, email: str) -> tuple[bool, SharedPeople]:
-        """Delete one person from the newest version and push. Returns (were they in it, the list now)."""
-        return self._change(lambda raw: without_person(raw, email), COMMIT_MESSAGE)
+    def remove(self, *emails: str) -> tuple[bool, SharedPeople]:
+        """Delete people from the newest version and push once. Returns (was anyone in it, the list now)."""
+        return self._change(lambda raw: without_person(raw, *emails), COMMIT_MESSAGE if len(emails) == 1 else COMMIT_MESSAGE_MANY)
 
     def add(self, email: str, first_name: str = "", last_name: str = "") -> tuple[bool, SharedPeople]:
         """Add one person to the newest version and push. Returns (were they new, the list now)."""
