@@ -1,10 +1,15 @@
+import html as html_lib
+import re
 import smtplib
 import tempfile
 import unittest
 from pathlib import Path
+from email.message import EmailMessage
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 from email_sender.recipients import Recipient
+from email_sender.inbox import classify
 from email_sender.sender import SendLog, build_message, open_smtp, send_all
 from email_sender.templates import RenderedEmail
 
@@ -55,6 +60,34 @@ class BuildMessageTests(unittest.TestCase):
         body = msg.get_body(("plain",)).get_content()
         self.assertTrue(body.startswith("Body\n"))
         self.assertIn("unsubscribe@example.com", body)
+
+    def test_every_email_has_a_working_unsubscribe_button(self):
+        for rendered in (RenderedEmail("Hello", "Body\n"), RenderedEmail("Hello", "Body\n", "<html><body><p>Hi</p></body></html>")):
+            html = build_message(make_settings(), Recipient("a@example.com"), rendered).get_body(("html",)).get_content()
+            link = re.search(r'<a href="(mailto:[^"]+)"[^>]*>Unsubscribe</a>', html)[1]
+            self.assertLess(html.index(">Unsubscribe</a>"), html.index("</body>"))
+            parts = urlsplit(html_lib.unescape(link))
+            self.assertEqual(parts.path, "unsubscribe@example.com")
+            # What the button creates is recognised by the mailbox check.
+            reply = EmailMessage()
+            reply["From"], reply["Subject"] = "a@example.com", parse_qs(parts.query)["subject"][0]
+            reply.set_content(parse_qs(parts.query)["body"][0])
+            self.assertEqual(classify(reply)[0], "clear")
+
+    def test_our_own_button_in_a_reply_is_not_a_request(self):
+        ours = build_message(make_settings(), Recipient("a@example.com"), RenderedEmail("Hello", "Body\n"))
+        reply = EmailMessage()
+        reply["From"], reply["Subject"] = "a@example.com", "Re: Hello"
+        reply.set_content("<div>Thanks!</div>" + ours.get_body(("html",)).get_content(), subtype="html")
+        self.assertEqual(classify(reply)[0], "")
+
+    def test_plain_text_becomes_simple_safe_html(self):
+        text = "Hi <b>Bo</b>,\nline two\n\nSee https://example.com/a?x=1&y=2.\n"
+        msg = build_message(make_settings(), Recipient("a@example.com"), RenderedEmail("Hello", text))
+        html = msg.get_body(("html",)).get_content()
+        self.assertIn("<p>Hi &lt;b&gt;Bo&lt;/b&gt;,<br>line two</p>", html)
+        self.assertIn('<a href="https://example.com/a?x=1&amp;y=2">https://example.com/a?x=1&amp;y=2</a>.</p>', html)
+        self.assertTrue(msg.get_body(("plain",)).get_content().startswith(text))
 
     def test_html_part_gets_footer_inside_body(self):
         settings = make_settings()

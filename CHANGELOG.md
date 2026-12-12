@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Compose & send:** template editor with placeholder buttons, group picker, live preview as any recipient, a test send, and sending with live progress and Stop.
   - **History:** per-campaign totals.
 - **Shared subscriber list:** set `SUBSCRIBERS_REPO` in `.env` to use a JSON list in a private git repository. It's loaded when the page opens and again before every send, and nothing is sent if it can't be loaded.
+- **Unsubscribe button** in every email. It opens a ready-made unsubscribe email. Plain-text templates now get a simple HTML version so they can show it.
 - **Add to team's list** on the Recipients tab: adds a person to the shared list on GitHub, or moves them there from your own list.
 - **Unsubscribe requests by email:** set `IMAP_HOST` in `.env` to check the sending mailbox (read-only) when the page opens and before every send. People who clearly asked get no more emails straight away, and one click deletes their details. Unclear messages are shown for you to decide.
 - **Unsubscribe…** on the Recipients tab: stops all emails to someone and deletes them from the shared list, your own list, its backup and the sending history. A do-not-email list without readable addresses keeps them from being added back.

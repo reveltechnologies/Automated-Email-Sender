@@ -70,6 +70,10 @@
     if (response.status === 401) {
       showBanner("error", "This page's access key is old or missing. Close this tab and open the link shown in the terminal window.");
     }
+    if (response.status === 404 && data.error === "Not found") {
+      // The page files are newer than the running program.
+      throw new ApiError("The black window is still running an older version. Close it, start the email sender again, and use the new tab.", 404);
+    }
     if (!response.ok) throw new ApiError(data.error || `Something went wrong (${response.status}).`, response.status, data.details);
     return data;
   }

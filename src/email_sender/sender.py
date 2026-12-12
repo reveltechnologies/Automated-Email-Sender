@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import html
 import os
+import re
 import secrets
 import smtplib
 import ssl
@@ -19,6 +20,7 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
+from urllib.parse import quote
 
 from .config import Settings
 from .recipients import Recipient
@@ -38,12 +40,33 @@ def footer_text(settings: Settings) -> str:
 def footer_html(settings: Settings) -> str:
     name = html.escape(settings.display_name)
     addr = html.escape(settings.unsubscribe_email)
+    # Opens a ready-made email; the mailbox check recognises its subject. The button comes after the
+    # sentence above it, because inbox.py uses that sentence to spot our own footer in quoted replies.
+    link = html.escape(f"mailto:{quote(settings.unsubscribe_email, safe='@')}?subject=unsubscribe&body=unsubscribe")
     return (
         '<hr><p style="font-size:12px;color:#666">'
         f"You are receiving this email because you signed up for updates from {name}. "
-        f'To unsubscribe, reply with "unsubscribe" or write to '
-        f'<a href="mailto:{addr}?subject=unsubscribe">{addr}</a>.</p>'
+        f'To unsubscribe, use the button and send the email it opens, or reply with "unsubscribe" to {addr}.</p>'
+        f'<p><a href="{link}" style="display:inline-block;padding:8px 16px;border:1px solid #bbb;border-radius:6px;'
+        'background:#f5f5f5;color:#333;font-family:Arial,Helvetica,sans-serif;font-size:13px;'
+        'text-decoration:none">Unsubscribe</a></p>'
     )
+
+
+def text_as_html(text: str) -> str:
+    """A simple HTML version of a plain-text email, so that it can have the unsubscribe button too."""
+    def line_html(line: str) -> str:
+        result, end = [], 0
+        for match in re.finditer(r"https?://[^\s<>\"]+", line):
+            url = match[0].rstrip(".,;:!?)'")
+            result += [html.escape(line[end:match.start()]), f'<a href="{html.escape(url)}">{html.escape(url)}</a>']
+            end = match.start() + len(url)
+        return "".join(result) + html.escape(line[end:])
+
+    paragraphs = [p.strip("\n") for p in re.split(r"\n[ \t]*\n", text.replace("\r\n", "\n")) if p.strip()]
+    body = "\n".join(f"<p>{'<br>'.join(line_html(line) for line in p.splitlines())}</p>" for p in paragraphs)
+    return ('<!DOCTYPE html>\n<html>\n<body style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#222">\n'
+            f"{body}\n</body>\n</html>\n")
 
 
 def _append_html_footer(body: str, settings: Settings) -> str:
@@ -65,8 +88,8 @@ def build_message(settings: Settings, recipient: Recipient, rendered: RenderedEm
         msg["Reply-To"] = settings.reply_to
     msg["List-Unsubscribe"] = f"<mailto:{settings.unsubscribe_email}?subject=unsubscribe>"
     msg.set_content(rendered.text + footer_text(settings))
-    if rendered.html is not None:
-        msg.add_alternative(_append_html_footer(rendered.html, settings), subtype="html")
+    body_html = rendered.html if rendered.html is not None else text_as_html(rendered.text)
+    msg.add_alternative(_append_html_footer(body_html, settings), subtype="html")
     return msg
 
 
