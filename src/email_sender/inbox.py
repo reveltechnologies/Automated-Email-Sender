@@ -46,11 +46,15 @@ _MAYBE_RE = re.compile(
     r"|(don'?t|do not) (email|mail|contact|send)|no (more|longer) .{0,20}(email|mail)|\bgdpr\b"
     r"|abmelden|abbestellen|austragen|abonelikten|aboneliğimi|désabonner|disiscri|cancelar.{0,20}suscripci",
     re.IGNORECASE)
-# Where the quoted message starts. The last two catch our own footer if the quote line isn't recognised.
+# The unsubscribe link in our own emails, in case a reply quotes it without marking it as a quote.
+_OUR_LINK = r"/u/[0-9a-f]{48}\b"
+_OUR_HTML_LINK_RE = re.compile(
+    rf"<a\b[^>]*href\s*=\s*[\"'][^\"']*({_OUR_LINK}|\?subject=unsubscribe\b)[^>]*>.*?</a\s*>", re.IGNORECASE | re.DOTALL)
+# Where the quoted message starts. The last three catch our own footer if the quote line isn't recognised.
 _QUOTE_RE = re.compile(
     r"^\s*>|^\s*-{2,}\s*(original|forwarded|ursprüngliche)|^\s*_{10,}\s*$|^\s*\*?(from|von|de|kimden|da)\s*:\*?\s.*@"
     r"|<[^<>\s]+@[^<>\s]+>.{0,80}:\s*$"
-    r"|^\s*you are receiving this email because|^\s*to unsubscribe, reply with",
+    r"|^\s*you are receiving this email because|^\s*to unsubscribe, reply with|" + _OUR_LINK,
     re.IGNORECASE)
 # "On Mon, 1 Dec 2026, Team <team@x.com> wrote:", which is often wrapped over two or three lines.
 _INTRO_START_RE = re.compile(r"^\s*(on|am|le|el|il|op)\b.*\d", re.IGNORECASE)
@@ -91,6 +95,7 @@ def own_words(msg: EmailMessage) -> str:
     if part.get_content_type() == "text/html":
         quote = _HTML_QUOTE_RE.search(text)
         text = text[:quote.start()] if quote else text
+        text = _OUR_HTML_LINK_RE.sub(" ", text)
         text = re.sub(r"(?is)<(style|script|head)\b.*?</\1\s*>", " ", text)
         text = re.sub(r"(?i)<(br|/p|/div|/li|/tr)\b[^>]*>", "\n", text)
         text = html.unescape(re.sub(r"<[^>]*>", "", text))

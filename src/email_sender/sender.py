@@ -25,7 +25,7 @@ from urllib.parse import quote
 
 from .config import Settings
 from .recipients import Recipient
-from .templates import RenderedEmail
+from .templates import UNSUBSCRIBE_MARK, RenderedEmail
 from .unsubscribe_page import link_for
 
 LOG_FIELDS = ("timestamp", "campaign", "email", "result", "detail")
@@ -49,14 +49,19 @@ def footer_text(settings: Settings, link: str | None = None) -> str:
     return f"\n--\nYou are receiving this email because you signed up for updates from {settings.display_name}.\n{how}"
 
 
+def unsubscribe_href(settings: Settings, link: str | None = None) -> str:
+    """Where the unsubscribe button goes, ready for an HTML attribute: the online page or, without one, a ready-made
+    email that the mailbox check recognises."""
+    return html.escape(link or f"mailto:{quote(settings.unsubscribe_email, safe='@')}?subject=unsubscribe&body=unsubscribe")
+
+
 def footer_html(settings: Settings, link: str | None = None) -> str:
     name = html.escape(settings.display_name)
     addr = html.escape(settings.unsubscribe_email)
-    # The button opens the online page or, without one, a ready-made email that the mailbox check recognises.
-    # It comes after the sentence above it, because inbox.py uses that sentence to spot our own footer in quoted replies.
+    # The button comes after the sentence above it, because inbox.py uses that sentence to spot our own footer in quoted replies.
     how = (f'To unsubscribe, use the button, or reply with "unsubscribe" to {addr}.' if link else
            f'To unsubscribe, use the button and send the email it opens, or reply with "unsubscribe" to {addr}.')
-    href = html.escape(link or f"mailto:{quote(settings.unsubscribe_email, safe='@')}?subject=unsubscribe&body=unsubscribe")
+    href = unsubscribe_href(settings, link)
     return (
         '<hr><p style="font-size:12px;color:#666">'
         f"You are receiving this email because you signed up for updates from {name}. {how}</p>"
@@ -106,7 +111,11 @@ def build_message(settings: Settings, recipient: Recipient, rendered: RenderedEm
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"  # lets Gmail and others show their own Unsubscribe link
     msg.set_content(rendered.text + footer_text(settings, link))
     body_html = rendered.html if rendered.html is not None else text_as_html(rendered.text)
-    msg.add_alternative(_append_html_footer(body_html, footer_html(settings, link)), subtype="html")
+    if UNSUBSCRIBE_MARK in body_html:  # the template has its own place for the link
+        body_html = body_html.replace(UNSUBSCRIBE_MARK, unsubscribe_href(settings, link))
+    else:
+        body_html = _append_html_footer(body_html, footer_html(settings, link))
+    msg.add_alternative(body_html, subtype="html")
     return msg
 
 

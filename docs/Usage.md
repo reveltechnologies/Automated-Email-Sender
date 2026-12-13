@@ -144,7 +144,7 @@ Hi $first_name,
 - Write `$$` for a literal dollar sign.
 - A typo such as `$frist_name` stops the run **before anything is sent**.
 - Optionally add an HTML version and pass it with `--html templates/welcome-testers.html`. The plain-text file still provides the subject and the plain-text fallback.
-- The unsubscribe footer and its **Unsubscribe** button are added for you. Don't write your own. The button opens a ready-made email that the person still has to send.
+- The unsubscribe footer and its **Unsubscribe** button are added for you at the end of the email. To choose the place and look yourself, put `<a href="$unsubscribe_url">Unsubscribe</a>` in the HTML version. Each person's own link is filled in there, and no extra button is added. Don't link to any other unsubscribe page, because the tool wouldn't know about it.
 - If a template has no HTML version, a simple one is made from the text, so the button shows there too. Email programs that only show plain text show the written instructions instead.
 
 ## 4. Sending

@@ -10,11 +10,15 @@ A text template looks like::
 Placeholders use ``$name`` / ``${name}`` syntax; write ``$$`` for a literal
 dollar sign. Only the placeholders in ``PLACEHOLDERS`` are allowed, so a
 typo fails before anything is sent instead of reaching subscribers.
+
+The HTML version can also use ``$unsubscribe_url`` as a link's address, to choose
+where the unsubscribe link goes. Without it, sender.py adds a button at the end.
 """
 
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
@@ -23,6 +27,10 @@ from .recipients import Recipient
 
 PLACEHOLDERS = ("name", "first_name", "email")
 NAME_FALLBACK = "there"
+UNSUBSCRIBE_URL = "unsubscribe_url"
+# Stands for the unsubscribe address in a rendered email until sender.py, which knows the address, fills it in.
+UNSUBSCRIBE_MARK = "{unsubscribe-address-goes-here}"
+_UNSUBSCRIBE_LINK_RE = re.compile(r"<a\b[^>]*\shref\s*=\s*([\"'])\$(unsubscribe_url|\{unsubscribe_url\})\1", re.IGNORECASE)
 
 
 class TemplateError(Exception):
@@ -43,13 +51,13 @@ class RenderedEmail:
     html: str | None = None
 
 
-def _check(source: str, label: str) -> None:
+def _check(source: str, label: str, allowed_names: tuple[str, ...] = PLACEHOLDERS) -> None:
     tmpl = Template(source)
     if not tmpl.is_valid():
         raise TemplateError(f"{label}: stray '$' - write '$$' for a literal dollar sign")
-    unknown = sorted(set(tmpl.get_identifiers()) - set(PLACEHOLDERS))
+    unknown = sorted(set(tmpl.get_identifiers()) - set(allowed_names))
     if unknown:
-        allowed = ", ".join(f"${p}" for p in PLACEHOLDERS)
+        allowed = ", ".join(f"${p}" for p in allowed_names)
         raise TemplateError(f"{label}: unknown placeholder(s) {', '.join('$' + u for u in unknown)} (allowed: {allowed})")
 
 
@@ -78,7 +86,11 @@ def parse_template(raw: str, html_body: str | None = None, label: str = "templat
     _check(subject, f"{label} (subject)")
     _check(body, label)
     if html_body is not None:
-        _check(html_body, html_label)
+        _check(html_body, html_label, (*PLACEHOLDERS, UNSUBSCRIBE_URL))
+        visible = re.sub(r"(?s)<!--.*?-->", "", html_body)
+        if UNSUBSCRIBE_URL in Template(html_body).get_identifiers() and not _UNSUBSCRIBE_LINK_RE.search(visible):
+            # Otherwise the email would go out without a working unsubscribe link.
+            raise TemplateError(f'{html_label}: use $unsubscribe_url as the address of a link: <a href="$unsubscribe_url">Unsubscribe</a>')
     return EmailTemplate(subject=subject, text=body, html=html_body)
 
 
@@ -103,7 +115,7 @@ def render(template: EmailTemplate, recipient: Recipient) -> RenderedEmail:
     if template.html is not None:
         # Names come from a CSV that may contain anything; never let them become markup.
         escaped = {key: html.escape(value) for key, value in values.items()}
-        html_body = Template(template.html).substitute(escaped)
+        html_body = Template(template.html).substitute(escaped, **{UNSUBSCRIBE_URL: UNSUBSCRIBE_MARK})
     return RenderedEmail(
         subject=Template(template.subject).substitute(values),
         text=Template(template.text).substitute(values),

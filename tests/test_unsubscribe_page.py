@@ -16,7 +16,7 @@ from email_sender.config import KEYS, ConfigError, UnsubscribePage, load_setting
 from email_sender.inbox import classify
 from email_sender.recipients import Recipient
 from email_sender.sender import build_message
-from email_sender.templates import RenderedEmail, parse_template
+from email_sender.templates import RenderedEmail, TemplateError, parse_template, render
 from email_sender.unsubscribe_page import PageError, fetch_used_codes, link_for, read_key, used_by
 
 from .fake_page import SECRET, click_unsubscribe, start_page, visit
@@ -116,6 +116,53 @@ class LinkInEmailTests(unittest.TestCase):
             reply["From"], reply["Subject"] = "ana@example.com", "Re: Hello"
             reply.set_content("Thanks!\n" + ours.get_body((part,)).get_content(), subtype=subtype)
             self.assertEqual(classify(reply)[0], "", part)
+
+
+class OwnLinkPlaceTests(unittest.TestCase):
+    """Templates that say where the unsubscribe link goes."""
+
+    BODY = '<html><body><p>Hi $first_name</p><a href="$unsubscribe_url" target="_blank">Unsubscribe</a></body></html>'
+
+    def build(self, settings, to="ana@example.com"):
+        template = parse_template("Subject: Hi\n\nBody\n", self.BODY)
+        return build_message(settings, Recipient(to, "Ana"), render(template, Recipient(to, "Ana")))
+
+    def test_link_is_filled_in_there_and_no_button_is_added(self):
+        for settings, start in ((make_settings(unsubscribe_page=PAGE), link_for(PAGE, "ana@example.com")),
+                                (make_settings(), "mailto:unsubscribe@example.com?subject=unsubscribe")):
+            msg = self.build(settings)
+            body = msg.get_body(("html",)).get_content()
+            links = re.findall(r'<a href="([^"]+)"[^>]*>Unsubscribe</a>', body)
+            self.assertEqual(len(links), 1)
+            self.assertTrue(html.unescape(links[0]).startswith(start), links)
+            self.assertNotIn("unsubscribe-address", body)
+            self.assertNotIn("You are receiving", body)
+            self.assertIn("You are receiving", msg.get_body(("plain",)).get_content())
+
+    def test_test_email_uses_the_test_address(self):
+        template = parse_template("Subject: Hi\n\nBody\n", self.BODY)
+        msg = build_test_message(make_settings(unsubscribe_page=PAGE), template, Recipient("ana@example.com"), "me@example.com")
+        body = msg.get_body(("html",)).get_content()
+        self.assertIn(link_for(PAGE, "me@example.com"), body)
+        self.assertNotIn(link_for(PAGE, "ana@example.com"), body)
+
+    def test_placeholder_that_would_not_give_a_working_link_is_refused(self):
+        for bad in ("<p>$unsubscribe_url</p>", '<!-- <a href="$unsubscribe_url">x</a> -->', '<a href="https://example.com/$unsubscribe_url">x</a>'):
+            with self.assertRaisesRegex(TemplateError, "as the address of a link", msg=bad):
+                parse_template("Subject: Hi\n\nBody\n", bad)
+        with self.assertRaises(TemplateError):  # only for the HTML version
+            parse_template("Subject: Hi\n\n$unsubscribe_url\n")
+
+    def test_quoted_link_in_a_reply_is_not_a_request(self):
+        for settings in (make_settings(unsubscribe_page=PAGE), make_settings()):
+            reply = email.message.EmailMessage()
+            reply["From"], reply["Subject"] = "ana@example.com", "Re: Hi"
+            reply.set_content("<p>Thanks!</p>" + self.build(settings).get_body(("html",)).get_content(), subtype="html")
+            self.assertEqual(classify(reply)[0], "")
+            reply.set_content("<p>unsubscribe</p>" + self.build(settings).get_body(("html",)).get_content(), subtype="html")
+            self.assertEqual(classify(reply)[0], "clear")
+        reply.set_content(f"Thanks!\n\nUnsubscribe <{link_for(PAGE, 'ana@example.com')}>\n")
+        self.assertEqual(classify(reply)[0], "")
 
 
 class SettingsTests(unittest.TestCase):
