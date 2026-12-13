@@ -1111,18 +1111,19 @@
     const send = common
       || (job?.state === "running" ? "A send is already in progress." : "")
       || (rec.dirty ? "Save the recipient list first (Recipients tab)." : "");
-    return { test: common, send };
+    return send;
   }
 
   function updateSendState() {
-    const { test, send } = blockers();
+    const send = blockers();
     const n = previewData?.summary.to_send ?? 0;
     const button = $("send");
     if (!button.dataset.label) {
       button.textContent = n ? `Send to ${plural(n, "person", "people")}` : "Nobody left to send to";
       button.disabled = Boolean(send) || n === 0;
     }
-    if (!$("t-send").dataset.label) $("t-send").disabled = Boolean(test);
+    // The test button is never greyed out without a reason: it saves first if needed, and shows any problem when clicked.
+    if (!$("t-send").dataset.label) $("t-send").textContent = tpl.dirty ? "Save and send test to me" : "Send test to me";
     let hint = send;
     if (!hint && n === 0) {
       hint = previewData.summary.eligible
@@ -1135,6 +1136,12 @@
   async function sendTest() {
     const to = $("t-to").value.trim();
     if (!EMAIL_RE.test(to.toLowerCase())) { toast("Enter the address to send the test to.", "error"); $("t-to").focus(); return; }
+    if (status && !status.smtp_ready) { toast("Sending is turned off until the SMTP settings in .env are filled in.", "error"); return; }
+    if ($("t-send").dataset.label) return;
+    if (tpl.dirty) {
+      await saveTemplate();
+      if (tpl.dirty) return; // saving failed and showed why
+    }
     setBusy($("t-send"), true, "Sending…");
     try {
       const result = await api("POST", "/api/test", { template: tpl.name, to, tags: [...audience.tags], campaign: $("c-campaign").value });
