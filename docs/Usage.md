@@ -27,7 +27,7 @@ On Windows, double-click `start.bat` in the project folder (no install needed). 
 | Tab | What you do there |
 | --- | --- |
 | **Recipients** | Add people (**+ Add person**, or **Import…** for many at once, see below), edit any cell, and use **Unsubscribe…** when someone opts out. Invalid or duplicate addresses are highlighted. Click **Save list**, or press Ctrl+S. A copy of the previous version is kept as `data/recipients.csv.bak`. |
-| **Compose & send** | Choose a template or create one with **New template**. Insert personal details with the *First name / Full name / Email address* buttons, and click **Save template**. Pick a group, check the preview (you can choose who to preview it as), click **Send test to me**, then **Send to N people**. |
+| **Compose & send** | Choose a template or create one with **New template**. Insert personal details with the *First name / Full name / Email address* buttons, and click **Save template**. Pick a group, check the preview (you can choose who to preview it as), click **Send test to me**, then **Send to N people**. To email just one person, choose **One person** above the send button and pick anyone on your lists, also someone who already got it. They count as done for that campaign. A campaign never goes to the same person twice when you send to the group: to send it to everyone again, change the **Campaign name**. |
 | **History** | Each campaign: how many people received it, how many addresses were refused, and when it last ran. |
 
 Good to know:
