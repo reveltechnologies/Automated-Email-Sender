@@ -1,6 +1,6 @@
-Subject: Welcome to the beta, Joni
+Subject: Welcome to the beta
 
-Hi Joni
+Hi $first_name
 
 Thanks for signing up to test our app. You're on the list, and we'll email
 you at $email as soon as the next test build is ready.

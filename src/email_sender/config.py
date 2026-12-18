@@ -26,6 +26,8 @@ KEYS = (
     "SMTP_USERNAME",
     "SMTP_PASSWORD",
     "IMAP_HOST",
+    "IMAP_USERNAME",
+    "IMAP_PASSWORD",
     "SUBSCRIBERS_REPO",
     "SUBSCRIBERS_FILE",
     "SUBSCRIBERS_BRANCH",
@@ -78,12 +80,13 @@ class SharedSettings:
 
 @dataclass(frozen=True)
 class InboxSettings:
-    """The mailbox to check for unsubscribe requests. Uses the same login as sending."""
+    """The mailbox to check for unsubscribe requests. Uses the same login as sending, unless it has its own."""
 
     host: str
     username: str
     password: str = field(repr=False)
     unsubscribe_email: str = ""
+    own_login: bool = False  # IMAP_USERNAME was set, for example when sending goes through another service
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -134,12 +137,18 @@ def load_shared_settings(env_file: Path | None = Path(".env")) -> SharedSettings
 
 def load_inbox_settings(env_file: Path | None = Path(".env")) -> InboxSettings | None:
     """The mailbox to check, or None if IMAP_HOST isn't set."""
-    host = _read_values(env_file).get("IMAP_HOST", "").strip()
+    values = _read_values(env_file)
+    host = values.get("IMAP_HOST", "").strip()
     if not host:
         return None
     if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?", host):
         raise ConfigError("IMAP_HOST must be a server name such as imap.gmail.com")
     settings = load_settings(env_file, require_smtp=True)
+    username, password = values.get("IMAP_USERNAME", "").strip(), values.get("IMAP_PASSWORD", "")
+    if bool(username) != bool(password):
+        raise ConfigError("Set both IMAP_USERNAME and IMAP_PASSWORD, or neither to use the sending login for the mailbox too.")
+    if username:
+        return InboxSettings(host, username, password, settings.unsubscribe_email, own_login=True)
     return InboxSettings(host, settings.smtp_username, settings.smtp_password, settings.unsubscribe_email)
 
 

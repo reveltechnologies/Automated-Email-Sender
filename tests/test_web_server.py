@@ -562,6 +562,16 @@ class InboxTests(SharedListTests):
         self.env.write_text(self.env.read_text(encoding="utf-8") + "UNSUBSCRIBE_EMAIL=other@example.com\n", encoding="utf-8")
         self.assertIn("other@example.com", self.check()["warning"])
 
+    def test_mailbox_with_its_own_login(self):
+        self.env.write_text(self.env.read_text(encoding="utf-8") + "UNSUBSCRIBE_EMAIL=hello@example.com\n"
+                            "IMAP_USERNAME=inbox@example.com\nIMAP_PASSWORD=other-secret\n", encoding="utf-8")
+        used = []
+        self.app.open_inbox = lambda settings: used.append((settings.username, settings.password)) or self.inbox
+        view = self.check()
+        self.assertEqual((view["error"], view["warning"], used), ("", "", [("inbox@example.com", "other-secret")]))
+        self.env.write_text(self.env.read_text(encoding="utf-8").replace("IMAP_PASSWORD=other-secret\n", ""), encoding="utf-8")
+        self.assertIn("IMAP_PASSWORD", self.check()["error"])
+
     def test_works_without_a_shared_list(self):
         self.env.write_text(ENV, encoding="utf-8")
         self.assertFalse(self.check()["enabled"])

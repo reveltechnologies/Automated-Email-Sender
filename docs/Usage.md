@@ -14,6 +14,7 @@ Copy `.env.example` to `.env` and fill it in. Any of these can also be set as re
 | `SMTP_PORT` | no | Defaults to 587 (`starttls`) or 465 (`ssl`). |
 | `SMTP_SECURITY` | no | `starttls` (default) or `ssl`. Unencrypted connections are refused. |
 | `IMAP_HOST` | no | Mail server to check for unsubscribe requests, for example `imap.gmail.com`. Leave it out to turn the check off. |
+| `IMAP_USERNAME`, `IMAP_PASSWORD` | no | The mailbox's own login, if it's not the sending login. For example when you send through Brevo and replies are forwarded to a Gmail mailbox. |
 | `UNSUBSCRIBE_URL`, `UNSUBSCRIBE_SECRET` | no | The online page behind the Unsubscribe button. See [Unsubscribe Page](Unsubscribe-Page). Without them, the button opens a ready-made email. |
 | `SUBSCRIBERS_REPO` | no | Address of the private git repository with the team's shared list. Leave it out to use only your own list. |
 | `SUBSCRIBERS_FILE`, `SUBSCRIBERS_BRANCH` | no | Where the list is in that repository. Defaults: `Automated-Email-Sender/email-newsletter-subscribers.json` and `main`. |

@@ -297,7 +297,8 @@ class App:
         if settings is None:
             return {**view, "enabled": False}
         warning = ""
-        if settings.unsubscribe_email.lower() != settings.username.lower():
+        # With its own login the mailbox was chosen on purpose, for example one that the sending address forwards to.
+        if not settings.own_login and settings.unsubscribe_email.lower() != settings.username.lower():
             warning = (f"Unsubscribe requests go to {settings.unsubscribe_email}, but this checks the mailbox of "
                        f"{settings.username}. Requests sent to the other address may not show up here.")
         known = self._known_addresses()
