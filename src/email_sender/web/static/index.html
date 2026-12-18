@@ -134,9 +134,11 @@
             <button type="button" class="chip" data-ph="name">Full name</button>
             <button type="button" class="chip" data-ph="email">Email address</button>
           </div>
-          <label class="field"><span>Message</span><textarea id="c-text" rows="15"></textarea></label>
+          <label class="field"><span id="c-text-label">Message</span><textarea id="c-text" rows="15"></textarea></label>
+          <p class="muted small" id="c-text-note" hidden>For email apps that can't show the design. The design comes from the
+            <b>HTML version</b> below, so change both.</p>
           <details class="html-wrap" id="c-html-wrap">
-            <summary>HTML version <span class="muted">(optional, for a designed email)</span></summary>
+            <summary>HTML version <span class="muted" id="c-html-hint">(optional, for a designed email)</span></summary>
             <textarea id="c-html" rows="10" spellcheck="false" placeholder="<p>Hi $first_name,</p>"></textarea>
           </details>
           <div class="card-foot">

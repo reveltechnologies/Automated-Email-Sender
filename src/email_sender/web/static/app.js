@@ -897,6 +897,11 @@
     const values = JSON.stringify(editorValues());
     tpl.dirty = tpl.isNew || values !== JSON.stringify(tpl.saved);
     $("c-dirty").hidden = !tpl.dirty;
+    // With an HTML version there are two versions of the email; say which box is which.
+    const designed = Boolean($("c-html").value.trim());
+    $("c-text-label").textContent = designed ? "Plain-text version" : "Message";
+    $("c-text-note").hidden = !designed;
+    $("c-html-hint").textContent = designed ? "(the design people see)" : "(optional, for a designed email)";
     $("c-dirty").textContent = tpl.isNew ? "New, not saved yet" : "Unsaved";
     $("c-save").disabled = !tpl.dirty || !tpl.name;
     updateSendState();
@@ -1283,8 +1288,13 @@
 
   function wireCompose() {
     for (const id of ["c-subject", "c-text", "c-html"]) {
-      $(id).addEventListener("input", () => { updateTemplateMeta(); schedulePreview(); });
-      $(id).addEventListener("focus", () => { lastField = $(id); });
+      // Show the version being edited, so every change is visible straight away.
+      const showEdited = () => {
+        const view = { "c-text": "text", "c-html": "html" }[id];
+        if (view && previewView !== view) { previewView = view; renderPreview(); }
+      };
+      $(id).addEventListener("input", () => { showEdited(); updateTemplateMeta(); schedulePreview(); });
+      $(id).addEventListener("focus", () => { lastField = $(id); showEdited(); });
     }
     $("c-chips").addEventListener("click", (event) => {
       const button = event.target.closest("button[data-ph]");
