@@ -239,6 +239,36 @@ class SendJobTests(ServerTestCase):
         self.assertEqual(status, 400)
         self.assertIn("already received", body["error"])
 
+    def test_send_to_the_people_ticked(self):
+        def preview(tags=()):
+            return self.request("POST", "/api/preview", {"template": "welcome", "subject": "S", "text": "T", "tags": list(tags)})[1]
+
+        def send(emails, tags=()):
+            status, job, _ = self.request("POST", "/api/send", {"template": "welcome", "tags": list(tags), "emails": emails,
+                                                                 "expected": len(emails)})
+            if status == 200:
+                self.wait_for_job()
+            return status
+
+        def sent():
+            return [m["To"].addresses[0].addr_spec for m in self.smtp.sent]
+
+        self.assertEqual([(p["email"], p["already"]) for p in preview()["people"]],
+                         [("ana@example.com", False), ("bo@example.com", False), ("cy@example.com", False)])
+        self.assertEqual(send(["Bo@example.com"]), 200)  # just one
+        self.assertEqual(sent(), ["bo@example.com"])
+        self.assertEqual([p["already"] for p in preview()["people"]], [False, True, False])
+        self.assertEqual(send(["ana@example.com", "bo@example.com", "cy@example.com"]), 200)  # everyone, also again
+        self.assertEqual(sorted(sent()[1:]), ["ana@example.com", "bo@example.com", "cy@example.com"])
+        # Never anyone who unsubscribed, isn't on the list or isn't in the chosen group, and never more than ticked.
+        for emails, tags in ((["ana@example.com", "di@example.com"], ()), (["new@example.com"], ()), (["cy@example.com"], ["tester"])):
+            self.assertEqual(send(emails, tags), 409, emails)
+        self.assertEqual(self.request("POST", "/api/send", {"template": "welcome", "emails": ["ana@example.com"], "expected": 2})[0], 409)
+        for bad in ([], "ana@example.com", [1]):
+            self.assertEqual(self.request("POST", "/api/send", {"template": "welcome", "emails": bad, "expected": 1})[0], 400)
+        self.assertEqual(len(self.smtp.sent), 4)
+        self.assertEqual(self.request("GET", "/api/history")[1]["campaigns"][0]["sent"], 3)
+
     def test_refused_and_connection_errors_reported(self):
         self.smtp.refuse = {"bo@example.com"}
         self.request("POST", "/api/send", {"template": "welcome", "tags": ["tester"], "expected": 2})

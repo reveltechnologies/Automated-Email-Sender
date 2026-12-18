@@ -469,6 +469,7 @@ class App:
         msg = build_message(settings, recipient, render(template, recipient))
         html_part = msg.get_body(("html",))
         shared = {r.email for r in (self._shared_recipients() or [])} if plan else set()
+        sent = self.log.sent_to(plan.campaign) if plan else set()
         return {
             "campaign": plan.campaign if plan else self._campaign(body, name),
             "list_error": list_error,
@@ -478,6 +479,8 @@ class App:
                         "from_shared": sum(r.email in shared for r in plan.pending) if plan else 0},
             "skipped": plan.skipped if plan else [],
             "pending": [{"email": r.email, "name": r.name} for r in (plan.pending if plan else [])],
+            # Everyone in the group who can be emailed, to choose from. "already": got this campaign before.
+            "people": [{"email": r.email, "name": r.name, "already": r.email in sent} for r in (plan.eligible if plan else [])],
             "message": {
                 "recipient": recipient.email, "from": str(msg["From"]), "to": str(msg["To"]),
                 "subject": str(msg["Subject"]), "text": msg.get_body(("plain",)).get_content(),
@@ -506,6 +509,12 @@ class App:
     def start_send(self, body: dict) -> dict:
         name = self._text(body, "template")
         expected = body.get("expected")
+        chosen = body.get("emails")  # the people ticked on the page; without it, everyone who hasn't had it yet
+        if chosen is not None and (not isinstance(chosen, list) or not all(isinstance(e, str) for e in chosen)):
+            raise StoreError("'emails' must be a list of addresses")
+        wanted = {e.strip().lower() for e in chosen or []}
+        if chosen is not None and not wanted:
+            raise StoreError("Select at least one person to send to.")
         with self.job_start_lock:
             if self.job.state == "running":
                 raise StoreError("A send is already running.", status=409)
@@ -515,11 +524,20 @@ class App:
             self._check_inbox()  # and never to someone who asked to unsubscribe a minute ago
             self._check_page(delete=False)  # only blocks; the list must not change under the preview
             plan = self._plan(body, name)
-            if not plan.pending:
-                raise StoreError("Everyone in this group has already received this campaign.")
-            if expected != len(plan.pending):
+            if chosen is not None:
+                # Exactly the people ticked, also if they already got this campaign. Never anyone who
+                # unsubscribed in the meantime: then nothing is sent and the page shows the new list.
+                pending = [r for r in plan.eligible if r.email in wanted]
+                if len(pending) != len(wanted):
+                    raise StoreError("Some of the people you selected can't be emailed any more: they unsubscribed or were "
+                                     "removed from the list. Check who is selected and try again.", status=409)
+            else:
+                pending = plan.pending
+                if not pending:
+                    raise StoreError("Everyone in this group has already received this campaign.")
+            if expected != len(pending):
                 raise StoreError("The list changed since the preview. Check the preview and try again.", status=409)
-            messages = build_messages(settings, template, plan.pending)
+            messages = build_messages(settings, template, pending)
 
             job = Job(plan.campaign, len(messages))
             self.job = job

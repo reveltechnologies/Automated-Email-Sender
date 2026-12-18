@@ -27,7 +27,7 @@ On Windows, double-click `start.bat` in the project folder (no install needed). 
 | Tab | What you do there |
 | --- | --- |
 | **Recipients** | Add people (**+ Add person**, or **Import…** for many at once, see below), edit any cell, and use **Unsubscribe…** when someone opts out. Invalid or duplicate addresses are highlighted. Click **Save list**, or press Ctrl+S. A copy of the previous version is kept as `data/recipients.csv.bak`. |
-| **Compose & send** | Choose a template or create one with **New template**. Insert personal details with the *First name / Full name / Email address* buttons, and click **Save template**. Pick a group, check the preview (you can choose who to preview it as), click **Send test to me**, then **Send to N people**. To email just one person, choose **One person** above the send button and pick anyone on your lists, also someone who already got it. They count as done for that campaign. A campaign never goes to the same person twice when you send to the group: to send it to everyone again, change the **Campaign name**. |
+| **Compose & send** | Choose a template or create one with **New template**. Insert personal details with the *First name / Full name / Email address* buttons, and click **Save template**. Pick a group, check the preview (you can choose who to preview it as), click **Send test to me**, then **Send to N people**. Under **Who gets it**, everyone in the group is ticked: untick people, or use **Select none** and tick just the ones you want. People who already got this campaign are marked *already got it*, and **Not sent yet** selects only the others. |
 | **History** | Each campaign: how many people received it, how many addresses were refused, and when it last ran. |
 
 Good to know:
@@ -35,7 +35,7 @@ Good to know:
 - **What's saved is what gets sent.** The send buttons stay disabled until the template and the list are saved.
 - If the list changes between the preview and clicking Send, the send is refused, so you can check the new numbers first.
 - If you edit the CSV in Excel while the page is open, the page won't overwrite those changes. It asks you to reload instead. If saving fails because the file is open in Excel, close the file in Excel and save again.
-- **Stop** finishes the email in progress and then stops. Click Send again later to continue with the people who haven't had it yet.
+- **Stop** finishes the email in progress and then stops. To continue later, click **Not sent yet** and send again.
 - Options: `email-sender ui --port 8765 --delay 1 --no-browser --recipients data/recipients.csv --templates templates`.
 
 ### The team's shared list

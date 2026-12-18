@@ -215,6 +215,18 @@ select.status[data-status="pending"] { color: var(--warn); }
 .stat.accent { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .stat.accent b { color: var(--accent); }
 
+.pick { margin-top: 4px; }
+.pick-head { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.pick-head input { flex: 1; min-width: 120px; padding: 5px 9px; font-size: 13px; }
+.pick-list { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.pick-row { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer; }
+.pick-row:last-child { border-bottom: 0; }
+.pick-row:hover { background: var(--surface-2); }
+.pick-row input { margin: 0; accent-color: var(--accent); }
+.pick-row .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pick-row .who .muted { margin-left: 6px; }
+.pick-row .already { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.pick-empty { padding: 10px; color: var(--muted); font-size: 13px; }
 details.list { margin-top: 8px; }
 details.list summary { cursor: pointer; font-size: 13px; color: var(--accent); font-weight: 550; }
 details.list ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow: auto; font-size: 13px;

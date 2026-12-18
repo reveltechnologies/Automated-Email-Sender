@@ -153,15 +153,23 @@
           <h2>Who gets it</h2>
           <div class="tag-picks" id="c-tags"></div>
           <label class="field"><span>Campaign name</span><input type="text" id="c-campaign" autocomplete="off"></label>
-          <p class="muted small">People who already received this campaign are skipped, so you can safely send again
-            after adding new people. Use a new name to send it to everyone again.</p>
+          <p class="muted small">Shown in History. People who already got an email with this name are marked below,
+            so you can leave them out if you want.</p>
           <div class="stats">
             <div class="stat"><b id="s-eligible">–</b><span>in this group</span></div>
             <div class="stat"><b id="s-done">–</b><span>already got it</span></div>
-            <div class="stat accent"><b id="s-todo">–</b><span>will get it now</span></div>
+            <div class="stat accent"><b id="s-todo">–</b><span>selected</span></div>
           </div>
           <div class="note warn" id="c-list-error" hidden></div>
-          <details class="list" id="c-who" hidden><summary></summary><ul></ul></details>
+          <div class="pick" id="k-wrap" hidden>
+            <div class="pick-head">
+              <input type="search" id="k-search" placeholder="Search" aria-label="Search the people to send to">
+              <button class="btn small" type="button" id="k-all">Select all</button>
+              <button class="btn small" type="button" id="k-none">Select none</button>
+              <button class="btn small" type="button" id="k-new" title="Select only the people who haven't got this campaign yet">Not sent yet</button>
+            </div>
+            <div class="pick-list" id="k-list"></div>
+          </div>
           <details class="list" id="c-skipped" hidden><summary></summary><ul></ul></details>
         </div>
 

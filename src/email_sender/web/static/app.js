@@ -1066,16 +1066,14 @@
 
     $("s-eligible").textContent = d.summary.eligible;
     $("s-done").textContent = d.summary.already_sent;
-    $("s-todo").textContent = d.summary.to_send;
     $("c-list-error").hidden = !d.list_error;
     $("c-list-error").textContent = d.list_error || "";
-    fillList($("c-who"), d.pending.map((p) => el("li", {}, p.email, ...(p.name ? [el("span", { class: "muted", text: p.name })] : []))),
-      `Show who will get it (${d.pending.length})`);
+    renderPick();
     fillList($("c-skipped"), d.skipped.map((s) => el("li", { text: s })),
       `${plural(d.skipped.length, "row", "rows")} skipped (unsubscribed, duplicate or invalid)`);
 
     const select = $("p-as");
-    const people = d.pending.length ? d.pending : [{ email: d.message.recipient, name: "" }];
+    const people = d.people.length ? d.people : [{ email: d.message.recipient, name: "" }];
     const signature = people.map((p) => p.email).join(",");
     if (select.dataset.signature !== signature) {
       select.replaceChildren(...people.map((p) => el("option", { value: p.email, text: p.name ? `${p.name} <${p.email}>` : p.email })));
@@ -1098,6 +1096,58 @@
     $("p-view-text").setAttribute("aria-pressed", String(view === "text"));
   }
 
+  // ---------------------------------------------------------------- choosing who gets it
+  // Everyone in the group is ticked, also people who already got this campaign. Only the people unticked here
+  // are remembered, so someone new on the list is ticked automatically.
+  const leftOut = new Set();
+  const pickPeople = () => previewData?.people || [];
+  const selectedPeople = () => pickPeople().filter((p) => !leftOut.has(p.email));
+  const shownPeople = () => {
+    const query = $("k-search").value.trim().toLowerCase();
+    return pickPeople().filter((p) => !query || `${p.name} ${p.email}`.toLowerCase().includes(query));
+  };
+
+  function renderPick() {
+    const people = shownPeople();
+    $("k-wrap").hidden = pickPeople().length === 0;
+    $("k-new").hidden = !pickPeople().some((p) => p.already);
+    $("k-list").replaceChildren(...people.map((p) => {
+      const box = el("input", { type: "checkbox", "data-email": p.email });
+      box.checked = !leftOut.has(p.email);
+      return el("label", { class: "pick-row" }, box,
+        el("span", { class: "who" }, p.name || p.email, ...(p.name ? [el("span", { class: "muted", text: p.email })] : [])),
+        ...(p.already ? [el("span", { class: "already", text: "already got it" })] : []));
+    }));
+    if (!people.length) $("k-list").append(el("div", { class: "pick-empty", text: "Nobody matches this search." }));
+    updatePickCount();
+  }
+
+  function updatePickCount() {
+    $("s-todo").textContent = previewData ? selectedPeople().length : "–";
+    updateSendState();
+  }
+
+  // The buttons work on the people shown, so a search narrows them down.
+  function pickShown(tick) {
+    for (const p of shownPeople()) {
+      if (tick(p)) leftOut.delete(p.email); else leftOut.add(p.email);
+    }
+    renderPick();
+  }
+
+  function wirePick() {
+    $("k-list").addEventListener("change", (event) => {
+      const email = event.target.dataset.email;
+      if (!email) return;
+      if (event.target.checked) leftOut.delete(email); else leftOut.add(email);
+      updatePickCount();
+    });
+    $("k-search").addEventListener("input", renderPick);
+    $("k-all").addEventListener("click", () => pickShown(() => true));
+    $("k-none").addEventListener("click", () => pickShown(() => false));
+    $("k-new").addEventListener("click", () => pickShown((p) => !p.already));
+  }
+
   // ---------------------------------------------------------------- sending
   let job = null;
   let jobTimer;
@@ -1116,19 +1166,23 @@
 
   function updateSendState() {
     const send = blockers();
-    const n = previewData?.summary.to_send ?? 0;
+    const chosen = previewData ? selectedPeople() : [];
+    const n = chosen.length;
+    const again = chosen.filter((p) => p.already).length;
     const button = $("send");
     if (!button.dataset.label) {
-      button.textContent = n ? `Send to ${plural(n, "person", "people")}` : "Nobody left to send to";
+      button.textContent = n ? `Send to ${plural(n, "person", "people")}` : "Select who gets it";
       button.disabled = Boolean(send) || n === 0;
     }
     // The test button is never greyed out without a reason: it saves first if needed, and shows any problem when clicked.
     if (!$("t-send").dataset.label) $("t-send").textContent = tpl.dirty ? "Save and send test to me" : "Send test to me";
     let hint = send;
     if (!hint && n === 0) {
-      hint = previewData.summary.eligible
-        ? "Everyone in this group already got this campaign. Use a new campaign name to send it to them again."
+      hint = pickPeople().length ? "Tick the people who should get it, under “Who gets it”."
         : "Nobody matches. Pick another group above, or add people on the Recipients tab.";
+    }
+    if (!hint && again) {
+      hint = `${again === n ? (n === 1 ? "They" : "All of them") : plural(again, "of them", "of them")} already got “${previewData.campaign}” and will get it again. Use “Not sent yet” to leave them out.`;
     }
     $("send-hint").textContent = hint || "Each person gets their own email. You'll be asked to confirm first.";
   }
@@ -1155,19 +1209,23 @@
   }
 
   async function sendAll() {
-    const n = previewData.summary.to_send;
-    const s = previewData.summary.from_shared;
-    const fromShared = s ? `\n\n${s === n ? "All of them are" : `${s} of them ${s === 1 ? "is" : "are"}`} real subscribers from the team's shared list.` : "";
+    const chosen = selectedPeople();
+    const n = chosen.length;
+    if (!n) return;
+    const everyone = n === pickPeople().length;
+    const again = chosen.filter((p) => p.already).length;
     const groups = audience.tags.size ? ` tagged ${[...audience.tags].join(" or ")}` : "";
+    const who = n <= 5 ? `\n\n${chosen.map((p) => (p.name ? `${p.name} <${p.email}>` : p.email)).join("\n")}` : "";
     const ok = await ask({
       title: `Send to ${plural(n, "person", "people")}?`,
-      message: `“${tpl.name}” will be emailed now to ${plural(n, "person", "people")}${groups}, as campaign “${previewData.campaign}”.${fromShared}\n\nThis can't be undone.`,
+      message: `“${tpl.name}” will be emailed now to ${everyone ? `everyone${groups} (${plural(n, "person", "people")})` : `the ${plural(n, "person", "people")} you selected`}, as campaign “${previewData.campaign}”.${who}${again ? `\n\n${plural(again, "person has", "people have")} already got it and will get it again.` : ""}\n\nThis can't be undone.`,
       confirm: `Send to ${n}`,
     });
     if (!ok) return;
     setBusy($("send"), true, "Starting…");
     try {
-      job = await api("POST", "/api/send", { template: tpl.name, tags: [...audience.tags], campaign: $("c-campaign").value, expected: n });
+      job = await api("POST", "/api/send", { template: tpl.name, tags: [...audience.tags], campaign: $("c-campaign").value,
+        emails: chosen.map((p) => p.email), expected: n });
       renderJob();
       pollJob();
     } catch (err) {
@@ -1241,6 +1299,7 @@
     $("p-view-text").addEventListener("click", () => { previewView = "text"; renderPreview(); });
     $("t-send").addEventListener("click", sendTest);
     $("send").addEventListener("click", sendAll);
+    wirePick();
     $("job-stop").addEventListener("click", () => {
       stopJob().finally(() => setBusy($("job-stop"), false));
     });
