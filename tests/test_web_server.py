@@ -604,8 +604,8 @@ class UnsubscribeButtonTests(SharedListTests):
         self.post("/api/shared/pull")
         self.send(4)
         self.wait_for_job()
-        html = next(m for m in self.smtp.sent if "ana@" in m["To"]).get_body(("html",)).get_content()
-        click_unsubscribe(re.search(r'<a href="([^"]+)"[^>]*>Unsubscribe</a>', html)[1])
+        text = next(m for m in self.smtp.sent if "ana@" in m["To"]).get_body(("plain",)).get_content()
+        click_unsubscribe(re.search(r"To unsubscribe, open (\S+)", text)[1])  # the test template is plain text only
         self.click("yi@example.com")
         before = self.commit_count()
         view = self.check()

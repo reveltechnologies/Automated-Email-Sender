@@ -87,7 +87,8 @@ class LinkInEmailTests(unittest.TestCase):
         self.link = link_for(PAGE, "ana@example.com")
 
     def test_button_text_and_headers_use_the_personal_link(self):
-        msg = build_message(self.settings, Recipient("ana@example.com"), RenderedEmail("Héllo", "Body\n"))
+        msg = build_message(self.settings, Recipient("ana@example.com"),
+                            RenderedEmail("Héllo", "Body\n", "<html><body><p>Hi</p></body></html>"))
         raw = msg.as_bytes().decode("ascii")
         self.assertIn(f"List-Unsubscribe: <{self.link}>,\n <mailto:unsubscribe@example.com?subject=unsubscribe>\n", raw)
         self.assertIn("List-Unsubscribe-Post: List-Unsubscribe=One-Click\n", raw)
@@ -110,7 +111,8 @@ class LinkInEmailTests(unittest.TestCase):
         self.assertIn(link_for(PAGE, "me@example.com"), raw)
 
     def test_quoted_footer_in_a_reply_is_not_a_request(self):
-        ours = build_message(self.settings, Recipient("ana@example.com"), RenderedEmail("Hello", "Body\n"))
+        ours = build_message(self.settings, Recipient("ana@example.com"),
+                             RenderedEmail("Hello", "Body\n", "<html><body><p>Hi</p></body></html>"))
         for part, subtype in (("plain", "plain"), ("html", "html")):
             reply = email.message.EmailMessage()
             reply["From"], reply["Subject"] = "ana@example.com", "Re: Hello"

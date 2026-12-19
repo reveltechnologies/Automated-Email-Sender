@@ -146,7 +146,7 @@ Hi $first_name,
 - A typo such as `$frist_name` stops the run **before anything is sent**.
 - Optionally add an HTML version and pass it with `--html templates/welcome-testers.html`. The plain-text file still provides the subject and the plain-text fallback.
 - The unsubscribe footer and its **Unsubscribe** button are added for you at the end of the email. To choose the place and look yourself, put `<a href="$unsubscribe_url">Unsubscribe</a>` in the HTML version. Each person's own link is filled in there, and no extra button is added. Don't link to any other unsubscribe page, because the tool wouldn't know about it.
-- If a template has no HTML version, a simple one is made from the text, so the button shows there too. Email programs that only show plain text show the written instructions instead.
+- If a template has no HTML version, the email is sent as **plain text only**. It ends with a written unsubscribe link instead of a button, and Gmail and other email programs still show their own Unsubscribe link next to the sender. Plain-text emails are less likely to land in Promotions or spam, and a mailing service such as Brevo can't add a tracking image to them.
 
 ## 4. Sending
 

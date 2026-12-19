@@ -9,7 +9,6 @@ from __future__ import annotations
 import csv
 import html
 import os
-import re
 import secrets
 import smtplib
 import ssl
@@ -71,22 +70,6 @@ def footer_html(settings: Settings, link: str | None = None) -> str:
     )
 
 
-def text_as_html(text: str) -> str:
-    """A simple HTML version of a plain-text email, so that it can have the unsubscribe button too."""
-    def line_html(line: str) -> str:
-        result, end = [], 0
-        for match in re.finditer(r"https?://[^\s<>\"]+", line):
-            url = match[0].rstrip(".,;:!?)'")
-            result += [html.escape(line[end:match.start()]), f'<a href="{html.escape(url)}">{html.escape(url)}</a>']
-            end = match.start() + len(url)
-        return "".join(result) + html.escape(line[end:])
-
-    paragraphs = [p.strip("\n") for p in re.split(r"\n[ \t]*\n", text.replace("\r\n", "\n")) if p.strip()]
-    body = "\n".join(f"<p>{'<br>'.join(line_html(line) for line in p.splitlines())}</p>" for p in paragraphs)
-    return ('<!DOCTYPE html>\n<html>\n<body style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#222">\n'
-            f"{body}\n</body>\n</html>\n")
-
-
 def _append_html_footer(body: str, footer: str) -> str:
     index = body.lower().rfind("</body>")
     if index == -1:
@@ -110,7 +93,11 @@ def build_message(settings: Settings, recipient: Recipient, rendered: RenderedEm
     if link:
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"  # lets Gmail and others show their own Unsubscribe link
     msg.set_content(rendered.text + footer_text(settings, link))
-    body_html = rendered.html if rendered.html is not None else text_as_html(rendered.text)
+    if rendered.html is None:
+        # Plain text only: no HTML part means nothing for a mailing service to put a tracking image in, and
+        # Gmail treats it more like a personal email. The written link and List-Unsubscribe cover unsubscribing.
+        return msg
+    body_html = rendered.html
     if UNSUBSCRIBE_MARK in body_html:  # the template has its own place for the link
         body_html = body_html.replace(UNSUBSCRIBE_MARK, unsubscribe_href(settings, link))
     else:
