@@ -1,8 +1,8 @@
-Subject: Revel Technologies: Closed Beta Invitation
+Subject: Your closed beta access, $first_name
 
-Hi $first_name,
+Hey $first_name,
 
-Thanks for joining our newsletter for Closed Beta updates. We have now granted you an exclusive super duper key for all 4 of our beta projects:
+Thanks for signing up for our closed beta updates. You now have access to all 4 of our beta apps, and we'd love for you to try them.
 
 Cartographer
 Build and rule a hand-inked medieval kingdom on living weathered parchment.
@@ -10,12 +10,12 @@ Join on Android: https://play.google.com/store/apps/details?id=com.reveltechnolo
 Join on the web: https://play.google.com/apps/testing/com.reveltechnologies.cartographer
 
 File Size Minimizer
-Compress images, videos, PDFs instantly while keeping quality.
+Compress images, videos and PDFs while keeping their quality.
 Join on Android: https://play.google.com/store/apps/details?id=com.reveltechnologies.filesizeminimizer
 Join on the web: https://play.google.com/apps/testing/com.reveltechnologies.filesizeminimizer
 
 Revel Screen Recorder
-Screen recorder with mic audio, floating controls, and no watermarks.
+Record your screen with mic audio and floating controls, without watermarks.
 Join on Android: https://play.google.com/store/apps/details?id=net.reveltechnologies.revelscreenrecorder
 Join on the web: https://play.google.com/apps/testing/net.reveltechnologies.revelscreenrecorder
 
@@ -24,9 +24,10 @@ Build 3D hexagonal colonies across alien planets in this offline idle game.
 Join on Android: https://play.google.com/store/apps/details?id=net.reveltechnologies.spacecolonizationidle
 Join on the web: https://play.google.com/apps/testing/net.reveltechnologies.spacecolonizationidle
 
-For us to begin with, simply registering as a tester and downloading all the apps helps us a lot. Thanks for considering!
+The easiest way to help us is to join as a tester and install the apps. Even a few minutes with each one tells us a lot.
 
-Can't wait to take your feedback via bug-report@reveltechnologies.com.de .
+If something breaks or you have an idea, write to bug-report@reveltechnologies.com.de. And if you have a question or trouble joining, just reply to this email. We read every reply.
 
-Revel Technologies
+Thanks,
+The Revel Technologies team
 https://reveltechnologies.com.de
