@@ -141,7 +141,7 @@ Hi $first_name,
 ...
 ```
 
-- Placeholders: `$first_name`, `$name` (full name) and `$email`. If a person has no name, it becomes "there" ("Hi there,").
+- Placeholders: `$first_name`, `$name` (full name) and `$email`. `$first_name` is the person's first name. If there is none (no name at all, or only a last name), their address before the @ is used instead: ana.r@example.com becomes "Hi ana.r,". For your own list, which has one name column, the first word of the name counts as the first name.
 - Write `$$` for a literal dollar sign.
 - A typo such as `$frist_name` stops the run **before anything is sent**.
 - Optionally add an HTML version and pass it with `--html templates/welcome-testers.html`. The plain-text file still provides the subject and the plain-text fallback.

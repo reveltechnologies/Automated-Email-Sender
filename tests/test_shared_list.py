@@ -16,11 +16,20 @@ class FileTests(unittest.TestCase):
     def test_people_are_read(self):
         result = parse_people(as_file(PEOPLE))
         self.assertEqual(result.people, [
-            SharedPerson("ana@example.com", "Ana Rossi", "2026-12-04"),
-            SharedPerson("bo@example.com", "", "2026-12-05"),
-            SharedPerson("yi@example.com", "Yiğit Öz", "2026-12-06"),
+            SharedPerson("ana@example.com", "Ana Rossi", "2026-12-04", "Ana"),
+            SharedPerson("bo@example.com", "", "2026-12-05", ""),
+            SharedPerson("yi@example.com", "Yiğit Öz", "2026-12-06", "Yiğit"),
         ])
         self.assertEqual(result.skipped, [])
+
+    def test_greeting_uses_the_first_name_or_else_the_address(self):
+        from email_sender.templates import parse_template, render
+        template = parse_template("Subject: Hi $first_name\n\nHi $first_name ($name)\n")
+        entries = [{"first_name": "Mary Ann", "last_name": "Lee", "email": "mal@example.com"},
+                   {"last_name": "Rossi", "email": "rossi.family@example.com"},
+                   {"email": "bo.k+news@example.com"}]
+        greetings = [render(template, p.to_recipient()).text for p in parse_people(as_file(entries)).people]
+        self.assertEqual(greetings, ["Hi Mary Ann (Mary Ann Lee)\n", "Hi rossi.family (Rossi)\n", "Hi bo.k (bo.k)\n"])
 
     def test_bad_entries_are_skipped_and_reported(self):
         result = parse_people(as_file([{"email": "nope"}, {"first_name": "X"}, {"email": 5}, PEOPLE[0], PEOPLE[0]]))

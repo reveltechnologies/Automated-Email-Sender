@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `README.md` now describes the email sender instead of the repository template.
 - `.gitignore` now excludes subscriber data (`data/*`), the delivery log and Python build artifacts.
+- People without a first name are greeted by their address before the @ instead of "there". For the team's list, `$first_name` is now its `first_name` field exactly, so someone with only a last name no longer gets "Hi Rossi" and "Mary Ann" stays whole.
 
 ## [1.0.0] - 2026-10-24
 

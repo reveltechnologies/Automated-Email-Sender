@@ -100,11 +100,18 @@ def load_template(text_path: Path, html_path: Path | None = None) -> EmailTempla
     return parse_template(raw, html_body, str(text_path), str(html_path))
 
 
+def nickname(email: str) -> str:
+    """What to call someone without a name: their address before the @, without a +tag (ana.r+news@ -> ana.r)."""
+    return email.rpartition("@")[0].split("+")[0].strip()
+
+
 def placeholder_values(recipient: Recipient) -> dict[str, str]:
-    name = recipient.name or NAME_FALLBACK
+    """$first_name is the first name if there is one, otherwise the address before the @ (also with only a last name)."""
+    first = recipient.first_name if recipient.first_name is not None else (recipient.name.split() or [""])[0]
+    fallback = nickname(recipient.email) or NAME_FALLBACK
     return {
-        "name": name,
-        "first_name": name.split()[0],
+        "name": recipient.name or fallback,
+        "first_name": first or fallback,
         "email": recipient.email,
     }
 

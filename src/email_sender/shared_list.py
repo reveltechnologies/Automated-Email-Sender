@@ -55,9 +55,10 @@ class SharedPerson:
     email: str
     name: str = ""
     signed_up: str = ""
+    first_name: str = ""
 
     def to_recipient(self) -> Recipient:
-        return Recipient(self.email, self.name, frozenset({SHARED_TAG}))
+        return Recipient(self.email, self.name, frozenset({SHARED_TAG}), first_name=self.first_name)
 
 
 @dataclass
@@ -107,8 +108,9 @@ def parse_people(raw: bytes) -> SharedPeople:
             result.skipped.append(f"shared list, entry {number}: duplicate of {email}")
         else:
             seen.add(email)
-            name = " ".join(v for v in (_clean(entry.get("first_name")), _clean(entry.get("last_name"))) if v)
-            result.people.append(SharedPerson(email, name, _clean(entry.get("subscription_date"))))
+            first = _clean(entry.get("first_name"))
+            name = " ".join(v for v in (first, _clean(entry.get("last_name"))) if v)
+            result.people.append(SharedPerson(email, name, _clean(entry.get("subscription_date")), first))
     return result
 
 

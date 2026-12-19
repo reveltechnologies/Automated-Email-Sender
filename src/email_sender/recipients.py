@@ -34,6 +34,8 @@ class Recipient:
     email: str
     name: str = ""
     tags: frozenset[str] = frozenset()
+    # None: only a full name is known, so its first word counts as the first name. The team's list knows it exactly.
+    first_name: str | None = None
 
 
 @dataclass

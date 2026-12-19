@@ -32,7 +32,9 @@ class TemplateTests(unittest.TestCase):
 
     def test_name_fallback(self):
         path = self.write("t.txt", "Subject: Hello\n\nHi $first_name\n")
-        self.assertEqual(render(load_template(path), Recipient("x@example.com")).text, "Hi there\n")
+        self.assertEqual(render(load_template(path), Recipient("x@example.com")).text, "Hi x\n")
+        self.assertEqual(render(load_template(path), Recipient("ana.r+news@example.com")).text, "Hi ana.r\n")
+        self.assertEqual(render(load_template(path), Recipient("+news@example.com")).text, "Hi there\n")
 
     def test_windows_line_endings(self):
         path = Path(self.tmp.name) / "t.txt"
