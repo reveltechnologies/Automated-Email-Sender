@@ -82,4 +82,8 @@ This repo was created from a template that runs the following on every push. Eac
 - **CodeQL** security analysis (public repositories only).
 - **GitHub Releases** created from the version headings in `CHANGELOG.md`. Keep new work under `## [Unreleased]` until you merge, because pushing a version heading from any branch creates that release.
 - **`SECURITY.md`** supported-versions table kept up to date.
-- **Docs sync** across branches, and **`docs/` mirrored to the GitHub Wiki** (create a `Home` page in the Wiki tab once to enable this).
+- **`docs/` mirrored to the GitHub Wiki** (create a `Home` page in the Wiki tab once to enable this). Syncing docs across branches is turned off in `config.yaml` (`documentation_sync`), because this repository only has `main`.
+
+## License
+
+[MIT](LICENSE) © 2026 Revel Technologies

@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The docs sync workflow no longer wipes other branches (`rsync --delete` on the repository root), and it skips Dependabot branches.
 
 ### Changed
+- Licensed under the MIT License (replaces the template's license guide).
+- Workflows use `actions/checkout@v7`. The docs sync across branches is turned off in `config.yaml`, and the workflow now obeys that switch and only runs when documentation files change.
 - `README.md` now describes the email sender instead of the repository template.
 - `.gitignore` now excludes subscriber data (`data/*`), the delivery log and Python build artifacts.
 - People without a first name are greeted by their address before the @ instead of "there". For the team's list, `$first_name` is now its `first_name` field exactly, so someone with only a last name no longer gets "Hi Rossi" and "Mary Ann" stays whole.

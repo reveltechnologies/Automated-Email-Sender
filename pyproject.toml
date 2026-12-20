@@ -7,6 +7,7 @@ name = "email-sender"
 version = "1.1.0"
 description = "Send personalised emails to testers and subscribers, one message per person."
 readme = "README.md"
+license = {text = "MIT"}
 requires-python = ">=3.11"
 dependencies = []
 
