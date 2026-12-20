@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!--- To add private notes or comments in this changelog that won't show in the rendered release, use markdown comments like this. -->
 
 ## [Unreleased]
-<!-- Rename to "## [1.1.0] - YYYY-MM-DD" when merging to main. Pushing a version heading from any branch creates that GitHub release. -->
+<!-- New work goes here. Rename it to "## [x.y.z] - YYYY-MM-DD" only on main: every version heading becomes a GitHub release. -->
+
+## [1.1.0] - 2026-12-20
 
 ### Added
 - `email-sender` command-line tool (`src/email_sender/`) for emailing testers and subscribers. Each person gets their own personalised copy, so recipients never see each other's addresses.
@@ -44,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Licensed under the MIT License (replaces the template's license guide).
+- Release workflow from the updated template: it only runs on `main`, and deletes GitHub releases whose version was removed from this changelog. The template's example versions are gone.
 - Workflows use `actions/checkout@v7`. The docs sync across branches is turned off in `config.yaml`, and the workflow now obeys that switch and only runs when documentation files change.
 - `README.md` now describes the email sender instead of the repository template.
 - `.gitignore` now excludes subscriber data (`data/*`), the delivery log and Python build artifacts.
@@ -68,29 +71,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Template license guide (`LICENSE`).
 - Universal `.gitattributes` and expanded `.gitignore`.
 - Template setup and quickstart guide (`README.md`).
-- test
-
-## [1.0.0-rc.1] - 2026-10-20
-<!-- EXAMPLE: Use '-rc.X' for Release Candidates. The release action will automatically mark it as a Pre-release on GitHub. -->
-
-### Added
-- Example testing notes for documentation synchronization.
-- Example entry showing how to document new configuration additions.
-
-### Changed
-- Standardized file paths across workflow triggers.
-
-## [1.0.0-beta.1] - 2026-10-15
-<!-- EXAMPLE: Use '-beta.X' for Beta builds. You can add sections like Added, Changed, Fixed, or Removed. -->
-
-### Added
-- Example beta features and testing notes.
-
-### Fixed
-- Example bugfix note describing resolved issues.
-
-## [1.0.0-alpha.1] - 2026-10-10
-<!-- EXAMPLE: Use '-alpha.X' for early preview builds. You can replace, edit, or delete these example sections at any time. -->
-
-### Added
-- Prototype notes and initial experimental features.

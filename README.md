@@ -80,7 +80,7 @@ Code lives in [`src/email_sender/`](src/README.md). See [CONTRIBUTING.md](CONTRI
 This repo was created from a template that runs the following on every push. Each can be switched off in [`config.yaml`](config.yaml).
 
 - **CodeQL** security analysis (public repositories only).
-- **GitHub Releases** created from the version headings in `CHANGELOG.md`. Keep new work under `## [Unreleased]` until you merge, because pushing a version heading from any branch creates that release.
+- **GitHub Releases** created from the version headings in `CHANGELOG.md`. Keep new work under `## [Unreleased]`. When a version heading reaches `main`, that release is created; removing a version from the changelog deletes its release.
 - **`SECURITY.md`** supported-versions table kept up to date.
 - **`docs/` mirrored to the GitHub Wiki** (create a `Home` page in the Wiki tab once to enable this). Syncing docs across branches is turned off in `config.yaml` (`documentation_sync`), because this repository only has `main`.
 

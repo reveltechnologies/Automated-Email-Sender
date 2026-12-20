@@ -2,9 +2,13 @@ name: Release and Security Sync
 
 on:
   push:
-    paths:
-      - 'CHANGELOG.md'
+    branches:
+      - '**'
   workflow_dispatch:
+
+concurrency:
+  group: release-and-security-sync
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -15,6 +19,7 @@ env:
 jobs:
   sync-release-and-security:
     name: Sync Releases and Security Policy
+    if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -52,20 +57,26 @@ jobs:
               print("No version sections found in CHANGELOG.md.")
               exit(0)
 
-          # Fetch existing releases from GitHub
-          try:
-              res = subprocess.run(
-                  ["gh", "release", "list", "--repo", repo, "--limit", "100", "--json", "tagName,isPrerelease"],
-                  check=True,
-                  capture_output=True,
-                  text=True
-              )
-              existing_releases = json.loads(res.stdout) if res.stdout else []
-          except Exception as e:
-              print(f"Warning: could not fetch existing releases ({e}).")
-              existing_releases = []
+          # Fetch all existing releases from GitHub (paginated, with full metadata)
+          res = subprocess.run(
+              [
+                  "gh", "api", "--paginate",
+                  f"repos/{repo}/releases?per_page=100",
+                  "--jq", ".[] | {tag_name, name, body, prerelease}"
+              ],
+              check=True,
+              capture_output=True,
+              text=True
+          )
+          existing_releases = [
+              json.loads(line)
+              for line in res.stdout.splitlines()
+              if line.strip()
+          ]
+          existing_tags = {r["tag_name"]: r for r in existing_releases if r.get("tag_name")}
 
-          existing_tags = {r["tagName"]: r for r in existing_releases}
+          def normalize_text(text):
+              return (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
           sections = []
           stable_majors = []
@@ -83,44 +94,8 @@ jobs:
                   major_part = int(ver.split(".")[0])
                   stable_majors.append(major_part)
 
-          # 1. Update/Create GitHub Releases
-          for i, (ver, body) in enumerate(sections):
-              tag = f"v{ver}"
-              is_prerelease = bool(re.search(r'(alpha|beta|rc|preview|pre|dev)', ver, re.IGNORECASE))
-              prev_tag = f"v{sections[i + 1][0]}" if i + 1 < len(sections) else None
-              compare_link = f"\n\n**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{tag}" if prev_tag else ""
-
-              release_notes = body + compare_link
-              notes_file = f"/tmp/release_notes_{ver}.txt"
-              with open(notes_file, "w", encoding="utf-8") as nf:
-                  nf.write(release_notes)
-
-              target_tag = tag if tag in existing_tags else (ver if ver in existing_tags else tag)
-
-              if target_tag in existing_tags:
-                  print(f"Updating existing release: {target_tag}")
-                  edit_cmd = [
-                      "gh", "release", "edit", target_tag,
-                      "--repo", repo,
-                      "--title", target_tag,
-                      "--notes-file", notes_file
-                  ]
-                  if is_prerelease:
-                      edit_cmd.append("--prerelease")
-                  subprocess.run(edit_cmd, check=True)
-              else:
-                  print(f"Creating new release: {target_tag}")
-                  create_cmd = [
-                      "gh", "release", "create", target_tag,
-                      "--repo", repo,
-                      "--title", target_tag,
-                      "--notes-file", notes_file
-                  ]
-                  if is_prerelease:
-                      create_cmd.append("--prerelease")
-                  subprocess.run(create_cmd, check=True)
-
-          # Update SECURITY.md to support latest major version
+          # Update SECURITY.md to support latest major version BEFORE syncing releases
+          # so any SECURITY.md commit is included in HEAD before creating/retagging the latest release.
           if stable_majors and os.path.exists("SECURITY.md"):
               latest_major = max(stable_majors)
 
@@ -163,4 +138,112 @@ jobs:
                           if doc_sync_enabled:
                               print("Triggering sync-documentation workflow to propagate updated SECURITY.md across branches...")
                               subprocess.run(["gh", "workflow", "run", "sync-documentation.yml", "--repo", repo], check=False)
+
+          head_sha = subprocess.run(
+              ["git", "rev-parse", "HEAD"],
+              check=True,
+              capture_output=True,
+              text=True
+          ).stdout.strip()
+
+          # 1. Update/Create GitHub Releases
+          created_count = 0
+          updated_count = 0
+          retagged_count = 0
+          skipped_count = 0
+          deleted_count = 0
+
+          for i, (ver, body) in enumerate(sections):
+              tag = f"v{ver}"
+              is_prerelease = bool(re.search(r'(alpha|beta|rc|preview|pre|dev)', ver, re.IGNORECASE))
+              prev_tag = f"v{sections[i + 1][0]}" if i + 1 < len(sections) else None
+              compare_link = f"\n\n**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{tag}" if prev_tag else ""
+
+              release_notes = body + compare_link
+              target_tag = tag if tag in existing_tags else (ver if ver in existing_tags else tag)
+
+              if target_tag in existing_tags:
+                  existing = existing_tags[target_tag]
+                  changed_fields = []
+                  if (existing.get("name") or "").strip() != target_tag:
+                      changed_fields.append("title")
+                  if normalize_text(existing.get("body")) != normalize_text(release_notes):
+                      changed_fields.append("notes")
+                  if bool(existing.get("prerelease", False)) != is_prerelease:
+                      changed_fields.append("prerelease")
+
+                  tag_moved = False
+                  if i == 0:
+                      tag_res = subprocess.run(
+                          ["git", "rev-parse", "--verify", f"refs/tags/{target_tag}^{{commit}}"],
+                          capture_output=True,
+                          text=True
+                      )
+                      current_tag_sha = tag_res.stdout.strip() if tag_res.returncode == 0 else None
+                      if current_tag_sha != head_sha:
+                          print(f"Moving latest release tag {target_tag} to {head_sha[:7]} (was {current_tag_sha[:7] if current_tag_sha else 'unknown'})")
+                          try:
+                              subprocess.run(["git", "tag", "-f", target_tag, head_sha], check=True)
+                              subprocess.run(["git", "push", "--force", "origin", f"refs/tags/{target_tag}"], check=True)
+                              tag_moved = True
+                              retagged_count += 1
+                          except subprocess.CalledProcessError as e:
+                              print(f"Warning: could not move tag {target_tag} (may be restricted by tag protection rules): {e}")
+
+                  if not changed_fields:
+                      if not tag_moved:
+                          skipped_count += 1
+                      continue
+
+                  notes_file = f"/tmp/release_notes_{ver}.txt"
+                  with open(notes_file, "w", encoding="utf-8") as nf:
+                      nf.write(release_notes)
+
+                  print(f"Updating existing release {target_tag} (changed: {', '.join(changed_fields)})")
+                  edit_cmd = [
+                      "gh", "release", "edit", target_tag,
+                      "--repo", repo,
+                      "--title", target_tag,
+                      "--notes-file", notes_file,
+                      f"--prerelease={'true' if is_prerelease else 'false'}"
+                  ]
+                  subprocess.run(edit_cmd, check=True)
+                  updated_count += 1
+              else:
+                  notes_file = f"/tmp/release_notes_{ver}.txt"
+                  with open(notes_file, "w", encoding="utf-8") as nf:
+                      nf.write(release_notes)
+
+                  print(f"Creating new release: {target_tag}")
+                  create_cmd = [
+                      "gh", "release", "create", target_tag,
+                      "--repo", repo,
+                      "--target", head_sha,
+                      "--title", target_tag,
+                      "--notes-file", notes_file
+                  ]
+                  if is_prerelease:
+                      create_cmd.append("--prerelease")
+                  subprocess.run(create_cmd, check=True)
+                  created_count += 1
+
+          # 2. Delete GitHub Releases and tags removed from CHANGELOG.md
+          active_tags = set()
+          for ver, _ in sections:
+              active_tags.add(f"v{ver}")
+              active_tags.add(ver)
+
+          for old_tag in existing_tags:
+              if old_tag not in active_tags:
+                  print(f"Deleting removed release and tag: {old_tag}")
+                  try:
+                      subprocess.run(
+                          ["gh", "release", "delete", old_tag, "--repo", repo, "--cleanup-tag", "--yes"],
+                          check=True
+                      )
+                      deleted_count += 1
+                  except subprocess.CalledProcessError as e:
+                      print(f"Warning: could not delete release/tag {old_tag} (may be restricted by repository settings): {e}")
+
+          print(f"Release sync summary: {created_count} created, {updated_count} updated, {retagged_count} retagged, {skipped_count} unchanged (skipped), {deleted_count} deleted.")
           EOF
