@@ -2,6 +2,21 @@ name: Sync Documentation & Metadata
 
 on:
   push:
+    paths:
+      - 'config.yaml'
+      - 'update.json'
+      - 'CHANGELOG.md'
+      - 'README.md'
+      - 'SECURITY.md'
+      - 'LICENSE*'
+      - 'CONTRIBUTING.md'
+      - 'CODE_OF_CONDUCT.md'
+      - 'banner.png'
+      - 'docs/**'
+      - '.github/workflows/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
+      - '.github/dependabot.yml'
   workflow_dispatch:
     inputs:
       source_branch:
@@ -25,7 +40,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -33,6 +48,12 @@ jobs:
       - name: Sync documentation across branches
         run: |
           set -e
+
+          # Obey the switch in config.yaml (documentation_sync: enabled: false turns this workflow off).
+          if ! python3 -c "import re,sys; t=open('config.yaml',encoding='utf-8').read() if __import__('os').path.exists('config.yaml') else ''; m=re.search(r'documentation_sync:\s*(?:#[^\n]*)?\n\s+enabled:\s*(true|false)', t, re.I); sys.exit(0 if (m is None or m.group(1).lower()=='true') else 1)"; then
+            echo "documentation_sync is disabled in config.yaml. Skipping sync."
+            exit 0
+          fi
 
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
