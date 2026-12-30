@@ -10,7 +10,7 @@ A command-line tool for emailing our app's testers and subscribers. Each person 
 
 ## The usual workflow
 
-The easiest way is the web page: run `email-sender ui`, then use the **Recipients** tab, then **Compose & send**. See [Usage](Usage).
+The easiest way is the web page: run `email-sender ui`, then use the **Contacts** tab, then **Compose**. The **Outbox** shows what was sent today. See [Usage](Usage).
 
 From the command line:
 

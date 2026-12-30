@@ -3,6 +3,7 @@ import re
 import smtplib
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from email.message import EmailMessage
 from unittest import mock
@@ -155,6 +156,26 @@ class SendAllTests(unittest.TestCase):
         self.assertEqual((summary["welcome"]["sent"], summary["welcome"]["failed"]), (2, 1))
         self.assertEqual((summary["update"]["sent"], summary["update"]["failed"]), (1, 0))
         self.assertEqual(SendLog(Path(self.tmp.name) / "none.csv").summary(), [])
+
+    def test_runs_group_sends_by_campaign_and_pause(self):
+        self.log.path.parent.mkdir(parents=True, exist_ok=True)
+        self.log.path.write_text(
+            "timestamp,campaign,email,result,detail\n"
+            "2026-12-29T23:00:00+00:00,old,z@example.com,sent,\n"           # before `since`
+            "2026-12-30T08:00:00+00:00,welcome,a@example.com,sent,\n"
+            "2026-12-30T08:01:00+00:00,welcome,b@example.com,failed,550\n"
+            "2026-12-30T08:02:00+00:00,welcome,c@example.com,sent,\n"
+            "2026-12-30T09:00:00+00:00,welcome,b@example.com,sent,\n"       # an hour later: a new run
+            "2026-12-30T09:05:00+00:00,update,a@example.com,sent,\n"
+            "not a time,update,d@example.com,sent,\n", encoding="utf-8")
+        runs = self.log.runs(datetime(2026, 12, 30, tzinfo=timezone.utc))
+        self.assertEqual([(r["campaign"], r["start"][11:16], r["end"][11:16], r["sent"], r["failed"]) for r in runs], [
+            ("welcome", "08:00", "08:02", 2, 1),
+            ("welcome", "09:00", "09:00", 1, 0),
+            ("update", "09:05", "09:05", 1, 0),
+        ])
+        self.assertNotIn("@", repr(runs))  # counts only, never addresses
+        self.assertEqual(SendLog(Path(self.tmp.name) / "none.csv").runs(datetime.now(timezone.utc)), [])
 
     def test_connection_loss_stops_and_can_resume(self):
         server = FakeSMTP(disconnect_after=1)

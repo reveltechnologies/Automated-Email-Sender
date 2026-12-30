@@ -10,8 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 <!-- New work goes here. Rename it to "## [x.y.z] - YYYY-MM-DD" only on main: every version heading becomes a GitHub release. -->
 
+### Added
+- **Today's run** on the new **Outbox** tab (where the page now opens): a timeline of today's sends, each a block as tall as the number of people, with a red line for now. The table shows each campaign's last send, number of people and status.
+
 ### Changed
-- The web page has a plain white look: black text and buttons, thin lines instead of shaded cards, and blue only for links. It no longer switches to dark mode.
+- New look for the web page: a navy sidebar with the tabs **Outbox**, **Compose** and **Contacts** (was History, Compose & send, Recipients), flat white surfaces, and the fonts Bricolage Grotesque and Public Sans. The fonts are bundled (SIL Open Font License), so the page still loads nothing from the internet. The email preview has a red and blue airmail border. It no longer switches to dark mode.
 
 ## [1.1.0] - 2026-12-20
 

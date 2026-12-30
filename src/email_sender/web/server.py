@@ -17,7 +17,7 @@ import sys
 import threading
 import traceback
 import webbrowser
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +44,9 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    # Bundled fonts (SIL Open Font License, see static/fonts/OFL-*.txt), so the page never loads anything from outside.
+    **{f"/fonts/{name}.woff2": (f"fonts/{name}.woff2", "font/woff2")
+       for name in ("bricolage-grotesque", "bricolage-grotesque-ext", "public-sans", "public-sans-ext")},
 }
 MAX_BODY_BYTES = 5 * 1024 * 1024
 AUTH_HINT = ("The email server rejected the login. Check SMTP_USERNAME and SMTP_PASSWORD in .env "
@@ -52,7 +55,7 @@ SECURITY_HEADERS = {
     # Inline styles and https images are allowed only so email HTML previews look right;
     # scripts are limited to our own app.js and the preview iframe is fully sandboxed.
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
         "img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
@@ -778,7 +781,9 @@ class Handler(BaseHTTPRequestHandler):
             ("POST", "/api/send"): lambda: app.start_send(body),
             ("GET", "/api/job"): lambda: app.job.snapshot(),
             ("POST", "/api/job/stop"): app.stop_send,
-            ("GET", "/api/history"): lambda: {"campaigns": app.log.summary()},
+            # runs: the last 26 hours, enough for "today" in any time zone; the page picks its own day.
+            ("GET", "/api/history"): lambda: {"campaigns": app.log.summary(),
+                                              "runs": app.log.runs(datetime.now(timezone.utc) - timedelta(hours=26))},
         }
         handler = routes.get((method, path))
         return handler() if handler else None

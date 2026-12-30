@@ -48,9 +48,9 @@ In the Worker, go to **Settings** > **Variables and Secrets** > **Add** and add 
 UNSUBSCRIBE_URL=https://unsubscribe.your-name.workers.dev
 ```
 
-Restart the email sender. Under **Unsubscribe requests** on the Recipients tab there should be no error.
+Restart the email sender. Under **Unsubscribe requests** on the Contacts tab there should be no error.
 
-**8. Try it.** Add your own address to a list, send yourself a test, and click **Unsubscribe** in the email. Then click **Check now** on the Recipients tab. You should be gone from the list. To get emails again, add yourself back and confirm that you signed up again.
+**8. Try it.** Add your own address to a list, send yourself a test, and click **Unsubscribe** in the email. Then click **Check now** on the Contacts tab. You should be gone from the list. To get emails again, add yourself back and confirm that you signed up again.
 
 ## Good to know
 

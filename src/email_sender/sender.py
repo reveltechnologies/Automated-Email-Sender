@@ -15,7 +15,7 @@ import ssl
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.policy import EmailPolicy
 from email.utils import formataddr, formatdate, make_msgid
@@ -147,6 +147,36 @@ class SendLog:
             for name, e in campaigns.items()
         ]
         return sorted(result, key=lambda item: item["last"], reverse=True)
+
+    def runs(self, since: datetime, gap: timedelta = timedelta(minutes=20)) -> list[dict]:
+        """Sends since ``since`` grouped into runs: one campaign without a pause longer than ``gap``.
+
+        Only times and counts, no addresses, for the page's timeline.
+        """
+        if not self.path.is_file():
+            return []
+        rows = []
+        with self.path.open(newline="", encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                try:
+                    when = datetime.fromisoformat(row.get("timestamp", ""))
+                except ValueError:
+                    continue
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                if when >= since:
+                    rows.append((when, row.get("campaign", ""), row.get("result") == "sent", row.get("email", "")))
+        runs: list[dict] = []
+        for when, campaign, ok, email in sorted(rows, key=lambda r: r[0]):
+            last = runs[-1] if runs else None
+            if last is None or last["campaign"] != campaign or when - last["end"] > gap:
+                last = {"campaign": campaign, "start": when, "end": when, "sent": set(), "failed": set()}
+                runs.append(last)
+            last["end"] = when
+            (last["sent"] if ok else last["failed"]).add(email)
+        return [{"campaign": r["campaign"], "start": r["start"].isoformat(timespec="seconds"),
+                 "end": r["end"].isoformat(timespec="seconds"), "sent": len(r["sent"]),
+                 "failed": len(r["failed"] - r["sent"])} for r in runs]
 
     def record(self, campaign: str, email: str, result: str, detail: str = "") -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

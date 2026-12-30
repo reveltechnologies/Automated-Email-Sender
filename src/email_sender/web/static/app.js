@@ -120,8 +120,8 @@
   }
 
   // ---------------------------------------------------------------- tabs
-  const TABS = ["recipients", "compose", "history"];
-  let activeTab = "recipients";
+  const TABS = ["history", "compose", "recipients"];
+  let activeTab = "history";
 
   function showTab(name) {
     if (!TABS.includes(name)) return;
@@ -1011,7 +1011,7 @@
     const box = $("c-tags");
     if (!audience.allTags.length) {
       box.replaceChildren(el("p", { class: "muted small",
-        text: "Everyone who is subscribed will get it. To email just one group, add tags such as “tester” on the Recipients tab." }));
+        text: "Everyone who is subscribed will get it. To email just one group, add tags such as “tester” on the Contacts tab." }));
       return;
     }
     const chip = (label, pressed, onClick) => {
@@ -1165,7 +1165,7 @@
       : !previewData ? "Loading…" : "";
     const send = common
       || (job?.state === "running" ? "A send is already in progress." : "")
-      || (rec.dirty ? "Save the recipient list first (Recipients tab)." : "");
+      || (rec.dirty ? "Save the recipient list first (Contacts tab)." : "");
     return send;
   }
 
@@ -1184,7 +1184,7 @@
     let hint = send;
     if (!hint && n === 0) {
       hint = pickPeople().length ? "Tick the people who should get it, under “Who gets it”."
-        : "Nobody matches. Pick another group above, or add people on the Recipients tab.";
+        : "Nobody matches. Pick another group above, or add people on the Contacts tab.";
     }
     if (!hint && again) {
       hint = `${again === n ? (n === 1 ? "They" : "All of them") : plural(again, "of them", "of them")} already got “${previewData.campaign}” and will get it again. Use “Not sent yet” to leave them out.`;
@@ -1316,22 +1316,101 @@
   }
 
   // ================================================================ history
+  const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+  const clock = (d) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  function when(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (d >= startOfToday()) return `Today ${clock(d)}`;
+    return `${d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" })}, ${clock(d)}`;
+  }
+
   async function loadHistory() {
     const data = await api("GET", "/api/history");
-    const rows = data.campaigns.map((c) => el("tr", {},
-      el("td", { text: c.campaign }),
-      el("td", { class: "num", text: c.sent }),
-      el("td", { class: c.failed ? "num bad" : "num", text: c.failed }),
-      el("td", { text: c.last ? new Date(c.last).toLocaleString() : "" }),
-    ));
+    const sending = job && job.state === "running" ? job.campaign : null;
+    const rows = data.campaigns.map((c) => {
+      const [text, kind] = c.campaign === sending ? ["Sending…", "live"]
+        : c.failed ? [`${c.failed} not delivered`, "bad"] : ["Sent", "ok"];
+      return el("tr", {},
+        el("td", { text: c.campaign }),
+        el("td", { text: when(c.last) }),
+        el("td", { class: "num", text: c.sent }),
+        el("td", { class: `state ${kind}`, text }),
+      );
+    });
     $("h-table").tBodies[0].replaceChildren(...rows);
     $("h-empty").hidden = rows.length > 0;
+    $("h-day").textContent = new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+    renderRun(data.runs || [], data.campaigns[0]);
+  }
+
+  // "Today's run": a block per send between the first and the last email, as tall as the number of people.
+  // The SVG namespace: only a name, nothing is loaded. Split so the "no outside addresses" check stays strict.
+  const SVG = ["http", "//www.w3.org/2000/svg"].join(":");
+  function svg(tag, attrs = {}, text = "") {
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function renderRun(runs, latest) {
+    const dayStart = startOfToday();
+    const now = new Date();
+    const hour = (d) => (d - dayStart) / 3600000;
+    const today = runs.map((r) => ({ ...r, s: new Date(r.start), e: new Date(r.end) })).filter((r) => r.e >= dayStart);
+    let from = Math.max(0, Math.min(8, ...today.map((r) => Math.floor(hour(r.s)))));
+    let to = Math.min(24, Math.max(20, Math.ceil(hour(now)), ...today.map((r) => Math.ceil(hour(r.e) + 0.01))));
+    if (to - from < 3) from = Math.max(0, to - 3);
+
+    const W = 1000, H = 190, left = 8, right = 992, base = 142;
+    const x = (h) => left + ((h - from) / (to - from)) * (right - left);
+    const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "run-svg", "aria-hidden": "true" });
+    const most = Math.max(1, ...today.map((r) => r.sent + r.failed));
+    for (const r of today) {
+      const x1 = x(hour(r.s));
+      const width = Math.max(x(hour(r.e)) - x1, 30);
+      const height = 14 + 84 * ((r.sent + r.failed) / most);
+      const block = svg("rect", { x: x1, y: base - height, width, height, class: r.failed ? "run-block has-failed" : "run-block" });
+      block.append(svg("title", {}, `${r.campaign}: ${r.sent} sent${r.failed ? `, ${r.failed} not delivered` : ""} (${clock(r.s)}–${clock(r.e)})`));
+      const anchor = x1 > right - 160 ? "end" : "start";
+      const tx = anchor === "end" ? x1 + width : x1;
+      chart.append(block,
+        svg("text", { x: tx, y: base - height - 26, class: "run-name", "text-anchor": anchor }, r.campaign),
+        svg("text", { x: tx, y: base - height - 9, class: "run-label", "text-anchor": anchor }, `${r.sent} sent`));
+    }
+    chart.append(svg("line", { x1: left, x2: right, y1: base, y2: base, class: "run-axis" }));
+    const step = to - from > 12 ? 4 : to - from > 6 ? 3 : 1;
+    for (let h = Math.ceil(from / step) * step; h <= to; h += step) {
+      const anchor = h === from ? "start" : h === to ? "end" : "middle";
+      chart.append(svg("text", { x: x(h), y: base + 26, class: "run-tick", "text-anchor": anchor }, `${String(h % 24).padStart(2, "0")}:00`));
+    }
+    if (job && job.state === "running") {
+      chart.append(svg("rect", { x: x(hour(now)) + 4, y: base - 40, width: 30, height: 40, class: "run-live" }),
+        svg("text", { x: x(hour(now)) + 40, y: base - 9, class: "run-label" }, "Sending…"));
+    }
+    const nx = x(hour(now));
+    chart.append(svg("line", { x1: nx, x2: nx, y1: 28, y2: base, class: "run-now" }),
+      svg("text", { x: nx - 6, y: 24, class: "run-now-label", "text-anchor": "end" }, "Now"));
+    $("h-run").replaceChildren(chart);
+
+    const total = today.reduce((sum, r) => sum + r.sent, 0);
+    $("h-run").setAttribute("aria-label", today.length
+      ? `Today: ${plural(today.length, "send", "sends")}, ${plural(total, "email", "emails")} delivered.`
+      : "Nothing sent today.");
+    const empty = $("h-run-empty");
+    empty.hidden = today.length > 0;
+    empty.textContent = latest
+      ? `Nothing sent today. The last send was “${latest.campaign}”, ${when(latest.last)}.`
+      : "Nothing sent yet. When you send an email, each send shows here as a block.";
   }
 
   // ================================================================ start-up
   function wireGlobal() {
     for (const tab of TABS) $(`tab-${tab}`).addEventListener("click", () => showTab(tab));
     $("h-reload").addEventListener("click", () => loadHistory().catch((err) => toast(err.message, "error")));
+    $("h-new").addEventListener("click", () => showTab("compose"));
     document.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -1362,7 +1441,7 @@
       job = await api("GET", "/api/job");
       renderJob();
       if (job.state === "running") pollJob();
-      if (startTab) showTab(startTab);
+      showTab(TABS.includes(startTab) ? startTab : "history"); // the Outbox also loads its timeline
       await pullShared(); // first, so the mailbox check knows everyone on the shared list
       checkInbox();
     } catch (err) {

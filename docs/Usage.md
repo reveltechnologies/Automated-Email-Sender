@@ -27,9 +27,9 @@ On Windows, double-click `start.bat` in the project folder (no install needed). 
 
 | Tab | What you do there |
 | --- | --- |
-| **Recipients** | Add people (**+ Add person**, or **Import…** for many at once, see below), edit any cell, and use **Unsubscribe…** when someone opts out. Invalid or duplicate addresses are highlighted. Click **Save list**, or press Ctrl+S. A copy of the previous version is kept as `data/recipients.csv.bak`. |
-| **Compose & send** | Choose a template or create one with **New template**. Insert personal details with the *First name / Full name / Email address* buttons, and click **Save template**. Pick a group, check the preview (you can choose who to preview it as), click **Send test to me**, then **Send to N people**. Under **Who gets it**, everyone in the group is ticked: untick people, or use **Select none** and tick just the ones you want. People who already got this campaign are marked *already got it*, and **Not sent yet** selects only the others. |
-| **History** | Each campaign: how many people received it, how many addresses were refused, and when it last ran. |
+| **Contacts** | Add people (**+ Add person**, or **Import…** for many at once, see below), edit any cell, and use **Unsubscribe…** when someone opts out. Invalid or duplicate addresses are highlighted. Click **Save list**, or press Ctrl+S. A copy of the previous version is kept as `data/recipients.csv.bak`. |
+| **Compose** | Choose a template or create one with **New template**. Insert personal details with the *First name / Full name / Email address* buttons, and click **Save template**. Pick a group, check the preview (you can choose who to preview it as), click **Send test to me**, then **Send to N people**. Under **Who gets it**, everyone in the group is ticked: untick people, or use **Select none** and tick just the ones you want. People who already got this campaign are marked *already got it*, and **Not sent yet** selects only the others. |
+| **Outbox** | The page opens here. *Today's run* shows each send today as a block (its height is the number of people) and a red line for now. Below it, every campaign: when it last ran, how many people got it, and whether any addresses were refused. **New email** opens Compose. |
 
 Good to know:
 
@@ -60,7 +60,7 @@ Only `email` is required.
 
 - The list is loaded when you open the page and **again right before every send**. If it can't be loaded, nothing is sent.
 - If it changed since your preview so that the number of people is different, the send stops and the page shows the new numbers.
-- These people are the group **newsletter** in *Compose & send*. **Everyone** means the shared list and your own list together. Someone on both gets one email.
+- These people are the group **newsletter** in *Compose*. **Everyone** means the shared list and your own list together. Someone on both gets one email.
 - **+ Add to team's list** adds someone to the file on GitHub, with today's date. **To team's list** next to a person in your own list moves them there. Their tags aren't kept.
 - If someone unsubscribed earlier, the page asks before adding them again. Only do that if they signed up again themselves.
 - To correct a name, edit the file on GitHub and click **Refresh**.
@@ -68,7 +68,7 @@ Only `email` is required.
 
 ### When someone unsubscribes
 
-With the [online page](Unsubscribe-Page) set up, the **Unsubscribe** button in your emails does all of this by itself, and the Recipients tab shows how many people used it.
+With the [online page](Unsubscribe-Page) set up, the **Unsubscribe** button in your emails does all of this by itself, and the Contacts tab shows how many people used it.
 
 For anyone who asks another way, click **Unsubscribe** next to the person, or **Unsubscribe…** and paste their address. The tool then:
 
@@ -101,7 +101,7 @@ Set `IMAP_HOST` in `.env`, and the tool checks the mailbox you send from. It doe
 
 ### Importing sign-ups (Google Forms, spreadsheets, pasted lists)
 
-On the **Recipients** tab, click **Import…** and choose a file, or paste addresses.
+On the **Contacts** tab, click **Import…** and choose a file, or paste addresses.
 
 - **Google Forms:** on the form's **Responses** tab, click **⋮** and then **Download responses (.csv)**. You can choose the downloaded `.zip` directly.
 - **Google Sheets:** File > Download > Comma-separated values. **Excel:** File > Save As > CSV UTF-8. Excel `.xlsx` files can't be imported directly.
