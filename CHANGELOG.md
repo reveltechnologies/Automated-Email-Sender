@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 <!-- New work goes here. Rename it to "## [x.y.z] - YYYY-MM-DD" only on main: every version heading becomes a GitHub release. -->
 
+### Changed
+- The web page has a plain white look: black text and buttons, thin lines instead of shaded cards, and blue only for links. It no longer switches to dark mode.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added
